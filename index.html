@@ -121,6 +121,7 @@
             <ul>
                 <li><a href="#notes" class="nav-link active">📝 日常笔记</a></li>
                 <li><a href="#albums" class="nav-link">📸 相册集</a></li>
+                <li><a href="#goals" class="nav-link">🎯 计划打卡</a></li>
             </ul>
         </nav>
     </header>
@@ -221,6 +222,48 @@
                     <div id="import-content">
                         <!-- 导入内容将通过JavaScript动态添加 -->
                     </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 计划打卡区域 -->
+        <section id="goals" class="section">
+            <div class="section-header">
+                <h2>🎯 计划打卡</h2>
+                <button id="add-goal-btn" class="btn-primary">+ 新建目标</button>
+            </div>
+
+            <div id="goals-container" class="goals-container"></div>
+
+            <!-- 新建/编辑目标模态框 -->
+            <div id="goal-modal" class="modal">
+                <div class="modal-content">
+                    <span class="close">&times;</span>
+                    <h3 id="goal-modal-title">新建目标</h3>
+                    <form id="goal-form">
+                        <input type="hidden" id="goal-id">
+                        <div class="form-group">
+                            <label for="goal-title">目标标题：</label>
+                            <input type="text" id="goal-title" name="title" required maxlength="60" placeholder="例如：每天一起读书 30 分钟">
+                        </div>
+                        <div class="form-group">
+                            <label for="goal-content">具体内容：</label>
+                            <textarea id="goal-content" name="content" rows="4" placeholder="写下这个目标的详细内容..."></textarea>
+                        </div>
+                        <div class="form-group">
+                            <label for="goal-deadline">截止时间（可留空）：</label>
+                            <input type="datetime-local" id="goal-deadline" name="deadline">
+                        </div>
+                        <button type="submit" class="btn-primary">保存目标</button>
+                    </form>
+                </div>
+            </div>
+
+            <!-- 目标详情与打卡记录模态框 -->
+            <div id="goal-detail-modal" class="modal">
+                <div class="modal-content goal-detail">
+                    <span class="close">&times;</span>
+                    <div id="goal-detail-content"></div>
                 </div>
             </div>
         </section>

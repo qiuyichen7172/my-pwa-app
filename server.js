@@ -46,6 +46,8 @@ function initDataFile() {
                 albums: [],
                 devices: [],
                 deletedNotes: [],
+                goals: [],
+                checkins: [],
                 lastUpdate: new Date().toISOString()
             };
             fs.writeFileSync(DATA_FILE, JSON.stringify(initialData, null, 2));
@@ -61,6 +63,8 @@ function initDataFile() {
                 albums: Array.isArray(data.albums) ? data.albums : [],
                 devices: Array.isArray(data.devices) ? data.devices : [],
                 deletedNotes: Array.isArray(data.deletedNotes) ? data.deletedNotes : [],
+                goals: Array.isArray(data.goals) ? data.goals : [],
+                checkins: Array.isArray(data.checkins) ? data.checkins : [],
                 lastUpdate: data.lastUpdate || new Date().toISOString()
             };
             
@@ -80,6 +84,8 @@ function initDataFile() {
             albums: [],
             devices: [],
             deletedNotes: [],
+            goals: [],
+            checkins: [],
             lastUpdate: new Date().toISOString()
         };
     }
@@ -94,6 +100,8 @@ function readDataFile() {
             albums: Array.isArray(data.albums) ? data.albums : [],
             devices: Array.isArray(data.devices) ? data.devices : [],
             deletedNotes: Array.isArray(data.deletedNotes) ? data.deletedNotes : [],
+            goals: Array.isArray(data.goals) ? data.goals : [],
+            checkins: Array.isArray(data.checkins) ? data.checkins : [],
             lastUpdate: data.lastUpdate || new Date().toISOString()
         };
     } catch (error) {
@@ -103,6 +111,8 @@ function readDataFile() {
             albums: [],
             devices: [],
             deletedNotes: [],
+            goals: [],
+            checkins: [],
             lastUpdate: new Date().toISOString()
         };
     }
@@ -116,6 +126,8 @@ function writeDataFile(data) {
             albums: Array.isArray(data.albums) ? data.albums : [],
             devices: Array.isArray(data.devices) ? data.devices : [],
             deletedNotes: Array.isArray(data.deletedNotes) ? data.deletedNotes : [],
+            goals: Array.isArray(data.goals) ? data.goals : [],
+            checkins: Array.isArray(data.checkins) ? data.checkins : [],
             lastUpdate: new Date().toISOString()
         };
         
@@ -125,6 +137,39 @@ function writeDataFile(data) {
         console.error('[writeDataFile] 写入数据失败:', error);
         return false;
     }
+}
+
+// 按 id 合并记录（时间戳优先），墓碑保留 30 天后清理
+function mergeRecordsById(existing, incoming, timeField) {
+    const merged = new Map();
+    
+    (Array.isArray(existing) ? existing : []).forEach(item => {
+        if (item && item.id) merged.set(item.id, item);
+    });
+    
+    (Array.isArray(incoming) ? incoming : []).forEach(item => {
+        if (!item || !item.id) return;
+        const current = merged.get(item.id);
+        const itemTime = item.deleted && item.deletedAt
+            ? new Date(item.deletedAt).getTime()
+            : new Date(item[timeField] || item.createdAt || 0).getTime();
+        const currentTime = current
+            ? (current.deleted && current.deletedAt
+                ? new Date(current.deletedAt).getTime()
+                : new Date(current[timeField] || current.createdAt || 0).getTime())
+            : -1;
+        if (!current || itemTime > currentTime) {
+            merged.set(item.id, item);
+        }
+    });
+    
+    const thirtyDaysAgo = Date.now() - 30 * 24 * 60 * 60 * 1000;
+    return Array.from(merged.values()).filter(item => {
+        if (item.deleted && item.deletedAt) {
+            return new Date(item.deletedAt).getTime() > thirtyDaysAgo;
+        }
+        return true;
+    });
 }
 
 // 健康检查端点
@@ -299,6 +344,80 @@ function processAlbumSync(data, item, deviceId) {
         data.albums = data.albums.filter(a => a.id !== album.id);
     }
 }
+
+// API端点 - 获取所有计划目标
+app.get('/goals.json', (req, res) => {
+    console.log('[GET /goals.json] 收到获取计划目标请求');
+    try {
+        const data = readDataFile();
+        res.json(data.goals || []);
+        console.log(`[GET /goals.json] 返回 ${data.goals?.length || 0} 条目标`);
+    } catch (error) {
+        console.error('[GET /goals.json] 读取数据失败:', error);
+        res.status(500).json({ error: '读取数据失败', message: '无法读取计划目标' });
+    }
+});
+
+// API端点 - 合并计划目标（按 id + updatedAt，支持删除墓碑）
+app.put('/goals.json', (req, res) => {
+    console.log('[PUT /goals.json] 收到同步计划目标请求');
+    const incoming = req.body || [];
+    if (!Array.isArray(incoming)) {
+        return res.status(400).json({ error: '无效的数据格式', message: '目标数据必须是数组格式' });
+    }
+    try {
+        const data = readDataFile();
+        const before = (data.goals || []).length;
+        data.goals = mergeRecordsById(data.goals, incoming, 'updatedAt');
+        const success = writeDataFile(data);
+        if (success) {
+            console.log(`[PUT /goals.json] 合并成功，共 ${data.goals.length} 条目标`);
+            res.json({ success: true, message: `同步了${incoming.length}条目标`, totalGoals: data.goals.length, added: data.goals.length - before });
+        } else {
+            res.status(500).json({ error: '保存数据失败', message: '无法保存计划目标' });
+        }
+    } catch (error) {
+        console.error('[PUT /goals.json] 同步失败:', error);
+        res.status(500).json({ error: '同步失败', message: '处理目标数据时发生错误' });
+    }
+});
+
+// API端点 - 获取所有打卡记录
+app.get('/checkins.json', (req, res) => {
+    console.log('[GET /checkins.json] 收到获取打卡记录请求');
+    try {
+        const data = readDataFile();
+        res.json(data.checkins || []);
+        console.log(`[GET /checkins.json] 返回 ${data.checkins?.length || 0} 条打卡记录`);
+    } catch (error) {
+        console.error('[GET /checkins.json] 读取数据失败:', error);
+        res.status(500).json({ error: '读取数据失败', message: '无法读取打卡记录' });
+    }
+});
+
+// API端点 - 合并打卡记录（按 id + createdAt，支持删除墓碑）
+app.put('/checkins.json', (req, res) => {
+    console.log('[PUT /checkins.json] 收到同步打卡记录请求');
+    const incoming = req.body || [];
+    if (!Array.isArray(incoming)) {
+        return res.status(400).json({ error: '无效的数据格式', message: '打卡记录必须是数组格式' });
+    }
+    try {
+        const data = readDataFile();
+        const before = (data.checkins || []).length;
+        data.checkins = mergeRecordsById(data.checkins, incoming, 'createdAt');
+        const success = writeDataFile(data);
+        if (success) {
+            console.log(`[PUT /checkins.json] 合并成功，共 ${data.checkins.length} 条打卡记录`);
+            res.json({ success: true, message: `同步了${incoming.length}条打卡记录`, totalCheckins: data.checkins.length, added: data.checkins.length - before });
+        } else {
+            res.status(500).json({ error: '保存数据失败', message: '无法保存打卡记录' });
+        }
+    } catch (error) {
+        console.error('[PUT /checkins.json] 同步失败:', error);
+        res.status(500).json({ error: '同步失败', message: '处理打卡数据时发生错误' });
+    }
+});
 
 // API端点 - 获取所有笔记
 app.get('/notes.json', (req, res) => {
@@ -618,6 +737,10 @@ app.listen(PORT, () => {
     console.log(`  POST http://localhost:${PORT}/sync       - 同步数据`);
     console.log(`  GET  http://localhost:${PORT}/notes.json - 获取所有笔记`);
     console.log(`  PUT  http://localhost:${PORT}/notes.json - 保存所有笔记`);
+    console.log(`  GET  http://localhost:${PORT}/goals.json - 获取计划目标`);
+    console.log(`  PUT  http://localhost:${PORT}/goals.json - 同步计划目标`);
+    console.log(`  GET  http://localhost:${PORT}/checkins.json - 获取打卡记录`);
+    console.log(`  PUT  http://localhost:${PORT}/checkins.json - 同步打卡记录`);
     console.log(`  POST http://localhost:${PORT}/upload     - 上传图片（base64）`);
     console.log('=' .repeat(60));
     console.log('使用说明:');

@@ -8,6 +8,10 @@ let notesData = [];
 let albumsData = [];
 let usersData = [];
 let deletedNotesData = []; // 已删除笔记列表
+let goalsData = []; // 计划目标
+let checkinsData = []; // 打卡记录
+let currentGoal = null; // 当前查看的目标
+let pendingGoalForNote = null; // 打卡后快速发笔记时关联的目标
 
 // 自定义确认对话框相关变量
 let confirmCallback = null;
@@ -91,20 +95,26 @@ function initData() {
         const storedAlbums = localStorage.getItem('albums');
         const storedUsers = localStorage.getItem('users');
         const storedDeletedNotes = localStorage.getItem('deletedNotes');
+        const storedGoals = localStorage.getItem('goals');
+        const storedCheckins = localStorage.getItem('checkins');
         
-        console.log('[initData] localStorage数据:', { storedNotes, storedAlbums, storedUsers, storedDeletedNotes });
+        console.log('[initData] localStorage数据:', { storedNotes, storedAlbums, storedUsers, storedDeletedNotes, storedGoals, storedCheckins });
         
         // 安全解析localStorage数据
         notesData = storedNotes ? JSON.parse(storedNotes) : [];
         albumsData = storedAlbums ? JSON.parse(storedAlbums) : [];
         usersData = storedUsers ? JSON.parse(storedUsers) : [];
         deletedNotesData = storedDeletedNotes ? JSON.parse(storedDeletedNotes) : [];
+        goalsData = storedGoals ? JSON.parse(storedGoals) : [];
+        checkinsData = storedCheckins ? JSON.parse(storedCheckins) : [];
         
         // 确保数据类型正确
         notesData = Array.isArray(notesData) ? notesData : [];
         albumsData = Array.isArray(albumsData) ? albumsData : [];
         usersData = Array.isArray(usersData) ? usersData : [];
         deletedNotesData = Array.isArray(deletedNotesData) ? deletedNotesData : [];
+        goalsData = Array.isArray(goalsData) ? goalsData : [];
+        checkinsData = Array.isArray(checkinsData) ? checkinsData : [];
         
         // 初始化默认用户数据（如果不存在）
         if (usersData.length === 0) {
@@ -153,7 +163,9 @@ function initData() {
             notesCount: notesData.length, 
             albumsCount: albumsData.length, 
             usersCount: usersData.length,
-            deletedNotesCount: deletedNotesData.length
+            deletedNotesCount: deletedNotesData.length,
+            goalsCount: goalsData.length,
+            checkinsCount: checkinsData.length
         });
     } catch (error) {
         console.error('[initData] 初始化数据时发生错误:', error);
@@ -162,6 +174,8 @@ function initData() {
         albumsData = [];
         usersData = [];
         deletedNotesData = [];
+        goalsData = [];
+        checkinsData = [];
         localStorage.clear();
         console.log('[initData] 已重置所有数据');
     }
@@ -809,6 +823,14 @@ async function syncBothWays() {
             renderNotes();
         }
         
+        // 计划打卡使用独立同步接口，失败不影响旧笔记同步结果
+        try {
+            await syncGoals();
+            await syncCheckins();
+        } catch (error) {
+            console.warn('[syncBothWays] 计划打卡同步失败:', error);
+        }
+
         if (success) {
             if (statusBar) {
                 statusBar.innerHTML = '<span id="sync-status-text">双向同步成功！</span><span id="sync-status-icon">✅</span>';
@@ -986,8 +1008,9 @@ function showFullNote(note) {
     metaEl.innerHTML = `
         <span class="note-author">✍️ ${note.author || '未知作者'}</span>
         <span class="note-date">${formatDate(note.createdAt)}</span>
+        ${note.goalId ? `<span class="note-goal-tag">🎯 ${escapeHtml(note.goalTitle || '目标打卡')}</span>` : ''}
     `;
-    bodyEl.innerHTML = note.content || '';
+    bodyEl.innerHTML = (note.goalId ? `<div class="goal-note-banner">🎯 完成目标：${escapeHtml(note.goalTitle || '目标打卡')}</div>` : '') + (note.content || '');
     
     // 设置留言内容
     commentsEl.innerHTML = `
@@ -1313,9 +1336,10 @@ document.addEventListener('DOMContentLoaded', function() {
     // 计算并显示在一起天数
     updateTogetherDays();
     
-    // 确保无论是否登录都渲染笔记和相册列表
+    // 确保无论是否登录都渲染笔记、相册和计划目标
     renderNotes();
     renderAlbums();
+    renderGoals();
     
     // 初始化设置页面显示
     initSettingsDisplay();
@@ -1327,8 +1351,16 @@ document.addEventListener('DOMContentLoaded', function() {
     setTimeout(async () => {
         if (syncManager && navigator.onLine) {
             await syncBothWays();
+            await syncGoals();
+            await syncCheckins();
         }
     }, 3000); // 延迟3秒执行，避免阻塞页面加载
+
+    // 网络恢复时同步计划目标与打卡记录
+    window.addEventListener('online', () => {
+        syncGoals();
+        syncCheckins();
+    });
     
     // 添加筛选按钮事件监听器
     addFilterEventListeners();
@@ -1518,9 +1550,10 @@ function checkLogin() {
         document.getElementById('user-info').style.display = 'block';
         document.getElementById('current-user').textContent = `欢迎，${currentUser.nickname} 💕`;
         updateTogetherDays();
-        // 登录后渲染笔记和相册列表
+        // 登录后渲染笔记、相册和计划目标
         renderNotes();
         renderAlbums();
+        renderGoals();
     }
 }
 
@@ -1541,6 +1574,7 @@ function bindEventListeners() {
     closeButtons.forEach(btn => {
         btn.addEventListener('click', function() {
             const modal = this.closest('.modal');
+            if (modal && modal.id === 'note-modal') pendingGoalForNote = null;
             modal.classList.remove('show');
         });
     });
@@ -1548,6 +1582,7 @@ function bindEventListeners() {
     // 点击模态框外部关闭
     window.addEventListener('click', function(e) {
         if (e.target.classList.contains('modal')) {
+            if (e.target.id === 'note-modal') pendingGoalForNote = null;
             e.target.classList.remove('show');
         }
     });
@@ -1645,6 +1680,18 @@ function bindEventListeners() {
     if (albumMediaInput) {
         albumMediaInput.addEventListener('change', uploadAlbumMedia);
     }
+
+    // 新建目标按钮
+    const addGoalBtn = document.getElementById('add-goal-btn');
+    if (addGoalBtn) {
+        addGoalBtn.addEventListener('click', () => openGoalModal(null));
+    }
+
+    // 目标表单提交
+    const goalForm = document.getElementById('goal-form');
+    if (goalForm) {
+        goalForm.addEventListener('submit', saveGoalFromForm);
+    }
 }
 
 // 切换区域
@@ -1717,6 +1764,7 @@ function login() {
     // 渲染数据
     renderNotes();
     renderAlbums();
+    renderGoals();
 }
 
 // 登出功能
@@ -1732,6 +1780,7 @@ function logout() {
         // 清空内容
         document.getElementById('notes-container').innerHTML = '';
         document.getElementById('albums-container').innerHTML = '';
+        document.getElementById('goals-container').innerHTML = '';
     }
 }
 
@@ -1941,6 +1990,13 @@ function addNote() {
         updatedAt: new Date().toISOString(),
         syncStatus: 'pending' // 标记为待同步状态
     };
+
+    // 打卡后快速发笔记：把目标关联信息写入笔记（旧笔记无此字段，不受影响）
+    if (pendingGoalForNote) {
+        newNote.goalId = pendingGoalForNote.id;
+        newNote.goalTitle = pendingGoalForNote.title;
+        pendingGoalForNote = null;
+    }
     
     // 乐观更新：立即添加到数据缓存并渲染
     notesData.unshift(newNote);
@@ -2027,11 +2083,12 @@ function renderNotes() {
                             </div>
                             <p class="note-excerpt">${excerpt}</p>
                         </div>
-                        <p class="note-meta">
-                            <span class="note-author">✍️ ${note.author || '未知作者'}</span>
-                            <span class="note-date">${formatDate(note.createdAt)}</span>
-                            <span class="note-comments">💬 ${note.comments ? note.comments.length : 0}</span>
-                        </p>
+                            <p class="note-meta">
+                                <span class="note-author">✍️ ${note.author || '未知作者'}</span>
+                                <span class="note-date">${formatDate(note.createdAt)}</span>
+                                <span class="note-comments">💬 ${note.comments ? note.comments.length : 0}</span>
+                                ${note.goalId ? `<span class="note-goal-tag">🎯 ${escapeHtml(note.goalTitle || '目标打卡')}</span>` : ''}
+                            </p>
                     </div>
                 </div>
             `;
@@ -2063,8 +2120,9 @@ function openFullNote(noteId) {
     metaEl.innerHTML = `
         <span class="note-author">✍️ ${note.author}</span>
         <span class="note-date">${formatDate(note.createdAt)}</span>
+        ${note.goalId ? `<span class="note-goal-tag">🎯 ${escapeHtml(note.goalTitle || '目标打卡')}</span>` : ''}
     `;
-    bodyEl.innerHTML = note.content;
+    bodyEl.innerHTML = (note.goalId ? `<div class="goal-note-banner">🎯 完成目标：${escapeHtml(note.goalTitle || '目标打卡')}</div>` : '') + (note.content || '');
     
     // 设置留言内容
     commentsEl.innerHTML = `
@@ -3042,5 +3100,356 @@ function mergeData(importedData) {
     } catch (error) {
         console.error('[mergeData] 数据合并失败:', error);
         throw error;
+    }
+}
+
+// ============ 计划打卡功能 ============
+
+// HTML 转义，目标标题与内容按纯文本渲染
+function escapeHtml(value) {
+    return String(value == null ? '' : value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function getActiveGoals() {
+    return goalsData.filter(goal => !goal.deleted);
+}
+
+function getActiveCheckins() {
+    return checkinsData.filter(item => !item.deleted);
+}
+
+function getGoalById(goalId) {
+    return goalsData.find(goal => goal.id === goalId && !goal.deleted);
+}
+
+// 截止时间显示信息
+function getGoalDeadlineInfo(deadline) {
+    if (!deadline) return { text: '无截止时间', remain: '', overdue: false };
+    const target = new Date(deadline);
+    if (isNaN(target.getTime())) return { text: '截止时间无效', remain: '', overdue: false };
+    const diff = target.getTime() - Date.now();
+    if (diff < 0) {
+        return { text: `已截止：${formatDate(deadline)}`, remain: '已截止', overdue: true };
+    }
+    const days = Math.floor(diff / 86400000);
+    const hours = Math.floor((diff % 86400000) / 3600000);
+    const remain = days > 0 ? `剩余 ${days} 天 ${hours} 小时` : `剩余 ${hours} 小时`;
+    return { text: `截止：${formatDate(deadline)}`, remain, overdue: false };
+}
+
+// ISO 时间转 datetime-local 输入值
+function toLocalInputValue(iso) {
+    const date = new Date(iso);
+    if (isNaN(date.getTime())) return '';
+    const pad = number => String(number).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+// 渲染目标列表
+function renderGoals() {
+    const container = document.getElementById('goals-container');
+    if (!container) return;
+
+    const goals = getActiveGoals().sort((a, b) => {
+        if (a.deadline && !b.deadline) return -1;
+        if (!a.deadline && b.deadline) return 1;
+        if (a.deadline && b.deadline) return new Date(a.deadline) - new Date(b.deadline);
+        return new Date(b.createdAt) - new Date(a.createdAt);
+    });
+
+    if (goals.length === 0) {
+        container.innerHTML = '<p style="text-align:center;color:#999;grid-column:1/-1;padding:2rem;">还没有目标，新建一个一起打卡吧！</p>';
+        return;
+    }
+
+    const activeCheckins = getActiveCheckins();
+    container.innerHTML = goals.map(goal => {
+        const info = getGoalDeadlineInfo(goal.deadline);
+        const count = activeCheckins.filter(item => item.goalId === goal.id).length;
+        const preview = (goal.content || '').replace(/\s+/g, ' ').trim().substring(0, 80);
+        const safeId = escapeHtml(goal.id);
+        return `
+            <div class="goal-card ${info.overdue ? 'overdue' : ''}">
+                <div class="goal-card-title">🎯 ${escapeHtml(goal.title)}</div>
+                <div class="goal-card-content">${escapeHtml(preview) || '暂无具体内容'}</div>
+                <div class="goal-card-meta">
+                    <span class="goal-status ${info.overdue ? 'overdue' : ''}">${info.overdue ? '已截止' : '进行中'}</span>
+                    <span class="goal-deadline ${info.overdue ? 'overdue' : ''}">${escapeHtml(info.text)}</span>
+                    <span>✅ ${count} 次打卡</span>
+                </div>
+                <div class="goal-actions">
+                    <button class="btn-primary" onclick="openGoalDetail('${safeId}')" style="background:#17a2b8;">查看详情</button>
+                    <button class="btn-primary" onclick="doCheckIn('${safeId}', false)" style="background:#28a745;">打卡</button>
+                    <button class="btn-primary" onclick="openGoalModal('${safeId}')" style="background:#6c757d;">编辑</button>
+                    <button class="btn-primary" onclick="deleteGoalById('${safeId}')" style="background:#dc3545;">删除</button>
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+// 打开新建/编辑目标弹窗
+function openGoalModal(goalId) {
+    const form = document.getElementById('goal-form');
+    const modal = document.getElementById('goal-modal');
+    if (!form || !modal) return;
+
+    form.reset();
+    document.getElementById('goal-id').value = goalId || '';
+    document.getElementById('goal-modal-title').textContent = goalId ? '编辑目标' : '新建目标';
+
+    if (goalId) {
+        const goal = getGoalById(goalId);
+        if (!goal) return;
+        document.getElementById('goal-title').value = goal.title || '';
+        document.getElementById('goal-content').value = goal.content || '';
+        document.getElementById('goal-deadline').value = goal.deadline ? toLocalInputValue(goal.deadline) : '';
+    }
+    modal.classList.add('show');
+}
+
+// 保存目标（新建或编辑）
+function saveGoalFromForm(event) {
+    if (event) event.preventDefault();
+
+    const title = document.getElementById('goal-title').value.trim();
+    if (!title) {
+        alert('请输入目标标题！');
+        return;
+    }
+
+    const content = document.getElementById('goal-content').value.trim();
+    const deadlineValue = document.getElementById('goal-deadline').value;
+    let deadline = null;
+    if (deadlineValue) {
+        const parsed = new Date(deadlineValue);
+        if (isNaN(parsed.getTime())) {
+            alert('截止时间无效！');
+            return;
+        }
+        deadline = parsed.toISOString();
+    }
+
+    const goalId = document.getElementById('goal-id').value;
+    const now = new Date().toISOString();
+
+    if (goalId) {
+        const goal = goalsData.find(item => item.id === goalId);
+        if (!goal) return;
+        Object.assign(goal, { title, content, deadline, deleted: false, updatedAt: now });
+    } else {
+        goalsData.push({
+            id: generateId(),
+            title,
+            content,
+            deadline,
+            createdBy: currentUser ? currentUser.id : '',
+            createdByNickname: currentUser ? currentUser.nickname : '',
+            createdAt: now,
+            updatedAt: now
+        });
+    }
+
+    localStorage.setItem('goals', JSON.stringify(goalsData));
+    document.getElementById('goal-modal').classList.remove('show');
+    renderGoals();
+    syncGoals();
+}
+
+// 删除目标（墓碑同步），相关打卡记录一并删除
+async function deleteGoalById(goalId) {
+    const goal = getGoalById(goalId);
+    if (!goal) return;
+
+    const confirmed = await showConfirm('删除目标', `确定要删除目标“${goal.title}”吗？相关打卡记录也会一并删除，并同步到另一部手机。`);
+    if (!confirmed) return;
+
+    const now = new Date().toISOString();
+    goal.deleted = true;
+    goal.deletedAt = now;
+    goal.updatedAt = now;
+
+    checkinsData.forEach(item => {
+        if (item.goalId === goalId && !item.deleted) {
+            item.deleted = true;
+            item.deletedAt = now;
+        }
+    });
+
+    localStorage.setItem('goals', JSON.stringify(goalsData));
+    localStorage.setItem('checkins', JSON.stringify(checkinsData));
+    renderGoals();
+    syncGoals();
+    syncCheckins();
+}
+
+// 打开目标详情
+function openGoalDetail(goalId) {
+    const goal = getGoalById(goalId);
+    if (!goal) return;
+    currentGoal = goal;
+    renderGoalDetail();
+    const modal = document.getElementById('goal-detail-modal');
+    if (modal) modal.classList.add('show');
+}
+
+// 渲染目标详情与打卡记录
+function renderGoalDetail() {
+    const container = document.getElementById('goal-detail-content');
+    if (!container || !currentGoal) return;
+
+    const goal = currentGoal;
+    const info = getGoalDeadlineInfo(goal.deadline);
+    const safeId = escapeHtml(goal.id);
+    const checkins = getActiveCheckins()
+        .filter(item => item.goalId === goal.id)
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+
+    container.innerHTML = `
+        <h3>🎯 ${escapeHtml(goal.title)}</h3>
+        <div class="goal-card-meta">
+            <span class="goal-status ${info.overdue ? 'overdue' : ''}">${info.overdue ? '已截止' : '进行中'}</span>
+            <span class="goal-deadline ${info.overdue ? 'overdue' : ''}">${escapeHtml(info.text)}${info.remain ? ' · ' + escapeHtml(info.remain) : ''}</span>
+            <span>由 ${escapeHtml(goal.createdByNickname || '未知')} 创建</span>
+        </div>
+        <div class="goal-detail-content-text">${escapeHtml(goal.content) || '暂无具体内容'}</div>
+        <div class="goal-detail-actions">
+            <button class="btn-primary" onclick="doCheckIn('${safeId}', false)" style="background:#28a745;">✅ 打卡</button>
+            <button class="btn-primary" onclick="doCheckIn('${safeId}', true)" style="background:#ff6b6b;">📝 打卡并写笔记</button>
+        </div>
+        <div class="checkin-list">
+            <h4>✅ 打卡记录 (${checkins.length})</h4>
+            ${checkins.length ? checkins.map(item => `
+                <div class="checkin-item">
+                    <div class="checkin-header">
+                        <span class="checkin-author">${escapeHtml(item.nickname || '未知用户')}</span>
+                        <span class="checkin-time">${formatDate(item.createdAt)}</span>
+                    </div>
+                    ${item.noteId ? `<div class="checkin-note" onclick="openFullNote('${escapeHtml(item.noteId)}')">📝 查看相关笔记：${escapeHtml(item.noteTitle || '笔记')}</div>` : ''}
+                </div>
+            `).join('') : '<p style="color:#999;">还没有打卡记录，来第一次打卡吧！</p>'}
+        </div>
+    `;
+}
+
+// 打卡；withNote 时打开预填标题的笔记编辑器
+function doCheckIn(goalId, withNote) {
+    const goal = getGoalById(goalId);
+    if (!goal) return;
+    if (!currentUser) {
+        alert('请先登录！');
+        return;
+    }
+
+    checkinsData.push({
+        id: generateId(),
+        goalId: goal.id,
+        userId: currentUser.id,
+        nickname: currentUser.nickname,
+        createdAt: new Date().toISOString()
+    });
+    localStorage.setItem('checkins', JSON.stringify(checkinsData));
+
+    renderGoals();
+    if (currentGoal && currentGoal.id === goal.id) renderGoalDetail();
+    syncCheckins();
+
+    if (withNote) {
+        pendingGoalForNote = { id: goal.id, title: goal.title };
+        const goalModal = document.getElementById('goal-detail-modal');
+        if (goalModal) goalModal.classList.remove('show');
+        const noteModal = document.getElementById('note-modal');
+        const titleInput = document.getElementById('note-title');
+        if (noteModal && titleInput) {
+            titleInput.value = `打卡：${goal.title}`;
+            noteModal.classList.add('show');
+        }
+    } else {
+        alert('打卡成功！');
+    }
+}
+
+// 通用合并：按 id + 时间戳取新，保留墓碑并清理 30 天前记录
+function mergeRecordsForSync(local, remote, timeField) {
+    const map = new Map();
+    (Array.isArray(local) ? local : []).forEach(item => {
+        if (item && item.id) map.set(item.id, item);
+    });
+    (Array.isArray(remote) ? remote : []).forEach(item => {
+        if (!item || !item.id) return;
+        const current = map.get(item.id);
+        const itemTime = item.deleted && item.deletedAt
+            ? new Date(item.deletedAt).getTime()
+            : new Date(item[timeField] || item.createdAt || 0).getTime();
+        const currentTime = current
+            ? (current.deleted && current.deletedAt
+                ? new Date(current.deletedAt).getTime()
+                : new Date(current[timeField] || current.createdAt || 0).getTime())
+            : -1;
+        if (!current || itemTime > currentTime) map.set(item.id, item);
+    });
+    const thirtyDaysAgo = Date.now() - 30 * 86400000;
+    return Array.from(map.values()).filter(item => {
+        if (item.deleted && item.deletedAt) {
+            return new Date(item.deletedAt).getTime() > thirtyDaysAgo;
+        }
+        return true;
+    });
+}
+
+// 独立同步计划目标（不触碰旧笔记同步逻辑）
+async function syncGoals() {
+    if (!syncManager || !navigator.onLine) return false;
+    try {
+        const url = syncManager.getServerUrl();
+        const response = await fetch(`${url}/goals.json`);
+        if (!response.ok) throw new Error(`拉取目标失败: ${response.statusText}`);
+        const remote = await response.json();
+        goalsData = mergeRecordsForSync(goalsData, remote, 'updatedAt');
+        localStorage.setItem('goals', JSON.stringify(goalsData));
+        renderGoals();
+
+        const uploadResponse = await fetch(`${url}/goals.json`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(goalsData)
+        });
+        if (!uploadResponse.ok) throw new Error(`上传目标失败: ${uploadResponse.statusText}`);
+        console.log('[syncGoals] 同步完成，目标数:', goalsData.length);
+        return true;
+    } catch (error) {
+        console.error('[syncGoals] 同步失败:', error);
+        return false;
+    }
+}
+
+// 独立同步打卡记录
+async function syncCheckins() {
+    if (!syncManager || !navigator.onLine) return false;
+    try {
+        const url = syncManager.getServerUrl();
+        const response = await fetch(`${url}/checkins.json`);
+        if (!response.ok) throw new Error(`拉取打卡记录失败: ${response.statusText}`);
+        const remote = await response.json();
+        checkinsData = mergeRecordsForSync(checkinsData, remote, 'createdAt');
+        localStorage.setItem('checkins', JSON.stringify(checkinsData));
+        if (currentGoal) renderGoalDetail();
+
+        const uploadResponse = await fetch(`${url}/checkins.json`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(checkinsData)
+        });
+        if (!uploadResponse.ok) throw new Error(`上传打卡记录失败: ${uploadResponse.statusText}`);
+        console.log('[syncCheckins] 同步完成，打卡数:', checkinsData.length);
+        return true;
+    } catch (error) {
+        console.error('[syncCheckins] 同步失败:', error);
+        return false;
     }
 }

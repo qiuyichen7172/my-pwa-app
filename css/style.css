@@ -1311,3 +1311,178 @@ main {
 @keyframes spin {
     to { transform: rotate(360deg); }
 }
+
+/* 计划打卡样式 */
+.goals-container {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 1.5rem;
+}
+
+.goal-card {
+    background: white;
+    border-radius: 15px;
+    padding: 1.5rem;
+    box-shadow: 0 5px 15px rgba(0, 0, 0, 0.08);
+    border: 1px solid #f0f0f0;
+    border-left: 4px solid #42a5f5;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.goal-card.overdue {
+    border-left-color: #dc3545;
+}
+
+.goal-card-title {
+    font-size: 1.2rem;
+    font-weight: 600;
+    color: #333;
+    word-break: break-word;
+}
+
+.goal-card-content {
+    color: #666;
+    font-size: 0.95rem;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.goal-card-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+    font-size: 0.85rem;
+    color: #6c757d;
+}
+
+.goal-status {
+    padding: 0.15rem 0.6rem;
+    border-radius: 12px;
+    background: #e3f2fd;
+    color: #1565c0;
+    font-size: 0.8rem;
+}
+
+.goal-status.overdue {
+    background: #fdecea;
+    color: #c82333;
+}
+
+.goal-deadline.overdue {
+    color: #dc3545;
+}
+
+.goal-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: auto;
+    padding-top: 0.75rem;
+}
+
+.goal-actions .btn-primary {
+    padding: 0.5rem 1rem;
+    font-size: 0.85rem;
+}
+
+.goal-detail {
+    max-width: 700px;
+}
+
+.goal-detail h3 {
+    margin-bottom: 0.5rem;
+    font-size: 1.5rem;
+    word-break: break-word;
+}
+
+.goal-detail-content-text {
+    white-space: pre-wrap;
+    color: #555;
+    line-height: 1.7;
+    margin-bottom: 1rem;
+}
+
+.goal-detail-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 1rem 0;
+}
+
+.checkin-list {
+    margin-top: 1rem;
+    border-top: 2px solid #f0f0f0;
+    padding-top: 1rem;
+}
+
+.checkin-item {
+    background: #f9f9f9;
+    border-left: 3px solid #28a745;
+    border-radius: 8px;
+    padding: 0.75rem 1rem;
+    margin-bottom: 0.5rem;
+    font-size: 0.9rem;
+}
+
+.checkin-header {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.checkin-author {
+    font-weight: 600;
+    color: #333;
+}
+
+.checkin-time {
+    color: #999;
+    font-size: 0.8rem;
+}
+
+.checkin-note {
+    margin-top: 0.4rem;
+    color: #42a5f5;
+    cursor: pointer;
+    font-size: 0.85rem;
+}
+
+.note-goal-tag {
+    display: inline-block;
+    padding: 0.15rem 0.6rem;
+    border-radius: 12px;
+    background: #fff3e0;
+    color: #e65100;
+    font-size: 0.8rem;
+    margin-right: 0.5rem;
+}
+
+.goal-note-banner {
+    background: #fff3e0;
+    color: #e65100;
+    border-left: 4px solid #ff9800;
+    border-radius: 6px;
+    padding: 0.75rem 1rem;
+    margin-bottom: 1rem;
+    font-size: 0.95rem;
+}
+
+@media (max-width: 768px) {
+    .goals-container {
+        grid-template-columns: 1fr;
+        gap: 1rem;
+    }
+
+    .goal-card {
+        padding: 1rem;
+    }
+
+    .goal-card-title {
+        font-size: 1.1rem;
+    }
+}

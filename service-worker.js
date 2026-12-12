@@ -1,5 +1,5 @@
 // 缓存名称
-const CACHE_NAME = 'couple-notes-v5'; // 每次更新代码时增加版本号
+const CACHE_NAME = 'couple-notes-v6'; // 每次更新代码时增加版本号
 const urlsToCache = [
   '.',
   'index.html',
@@ -69,6 +69,10 @@ self.addEventListener('fetch', (event) => {
   
   // API请求 - 优先使用网络，不缓存API响应
   if (requestUrl.pathname.includes('/notes.json') || 
+      requestUrl.pathname.startsWith('/notes/') ||
+      requestUrl.pathname.includes('/deleted-notes.json') ||
+      requestUrl.pathname.includes('/goals.json') ||
+      requestUrl.pathname.includes('/checkins.json') ||
       requestUrl.pathname.includes('/upload') ||
       requestUrl.pathname.includes('/sync') ||
       requestUrl.pathname.includes('/data') ||
