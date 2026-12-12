@@ -1508,6 +1508,200 @@ main {
     font-size: 0.95rem;
 }
 
+/* ===== 计划打卡：三模块标签 / 类型选择 / 统计 / 完成特效 ===== */
+.goal-tabs {
+    display: flex;
+    gap: 0.4rem;
+    margin-bottom: 1.2rem;
+    background: #f5f7fa;
+    padding: 0.35rem;
+    border-radius: 12px;
+}
+
+.goal-tab {
+    flex: 1 1 0;
+    border: none;
+    background: transparent;
+    color: #6c757d;
+    padding: 0.65rem 0.4rem;
+    border-radius: 9px;
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    white-space: nowrap;
+}
+
+.goal-tab.active {
+    background: #fff;
+    color: #1565c0;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+.goal-tab-badge {
+    display: inline-block;
+    min-width: 1.2rem;
+    padding: 0 0.35rem;
+    background: #42a5f5;
+    color: #fff;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    line-height: 1.4;
+}
+
+.goal-type-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.goal-type-option {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.6rem;
+    padding: 0.7rem 0.8rem;
+    border: 1.5px solid #e0e0e0;
+    border-radius: 10px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.goal-type-option:has(input:checked) {
+    border-color: #42a5f5;
+    background: #f0f8ff;
+}
+
+.goal-type-option input {
+    margin-top: 0.15rem;
+    accent-color: #42a5f5;
+}
+
+.goal-type-option span {
+    display: flex;
+    flex-direction: column;
+    font-size: 0.98rem;
+    color: #333;
+    font-weight: 600;
+}
+
+.goal-type-option small {
+    font-weight: 400;
+    color: #888;
+    font-size: 0.78rem;
+    margin-top: 0.15rem;
+}
+
+.goal-card-tag {
+    display: inline-block;
+    align-self: flex-start;
+    padding: 0.1rem 0.55rem;
+    border-radius: 10px;
+    font-size: 0.75rem;
+    font-weight: 600;
+}
+
+.goal-card-tag.habit {
+    background: #e8f5e9;
+    color: #2e7d32;
+}
+
+.goal-card-tag.wish {
+    background: #fce4ec;
+    color: #c2185b;
+}
+
+.goal-card.completed {
+    border-left-color: #9e9e9e;
+    opacity: 0.9;
+}
+
+.goal-card.completed .goal-card-title {
+    text-decoration: line-through;
+    color: #999;
+}
+
+.goal-checkin-stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-top: 0.35rem;
+    margin-bottom: 0.4rem;
+}
+
+.goal-stat-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.25rem 0.6rem;
+    border-radius: 999px;
+    background: #e3f2fd;
+    color: #1565c0;
+    font-size: 0.82rem;
+    font-weight: 600;
+}
+
+.goal-stat-chip.zero {
+    background: #f5f5f5;
+    color: #aaa;
+}
+
+.goal-completed-banner {
+    background: linear-gradient(135deg, #fff3e0, #fce4ec);
+    color: #ad1457;
+    border-radius: 10px;
+    padding: 0.7rem 0.9rem;
+    margin-bottom: 0.9rem;
+    font-weight: 600;
+    text-align: center;
+}
+
+/* 礼炮特效 */
+.cheer-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 20000;
+    overflow: hidden;
+}
+
+.cheer-message {
+    position: absolute;
+    top: 38%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    font-size: 2.2rem;
+    font-weight: 800;
+    color: #fff;
+    text-shadow: 0 3px 12px rgba(0, 0, 0, 0.35), 0 0 8px #ff6b6b;
+    white-space: nowrap;
+    animation: cheer-pop 1.6s ease-out forwards;
+}
+
+@keyframes cheer-pop {
+    0% { opacity: 0; transform: translate(-50%, -30%) scale(0.5); }
+    25% { opacity: 1; transform: translate(-50%, -50%) scale(1.15); }
+    45% { transform: translate(-50%, -50%) scale(1); }
+    80% { opacity: 1; }
+    100% { opacity: 0; transform: translate(-50%, -65%) scale(0.95); }
+}
+
+.confetti-piece {
+    position: absolute;
+    top: -20px;
+    width: 10px;
+    height: 16px;
+    opacity: 0;
+    animation: confetti-fall linear forwards;
+}
+
+@keyframes confetti-fall {
+    0% { opacity: 1; transform: translateY(0) rotate(0deg); }
+    100% { opacity: 0; transform: translateY(105vh) rotate(720deg); }
+}
+
 @media (max-width: 768px) {
     .goals-container {
         grid-template-columns: 1fr;
@@ -1520,5 +1714,19 @@ main {
 
     .goal-card-title {
         font-size: 1.1rem;
+    }
+
+    .goal-tabs {
+        gap: 0.25rem;
+        padding: 0.25rem;
+    }
+
+    .goal-tab {
+        font-size: 0.78rem;
+        padding: 0.6rem 0.15rem;
+    }
+
+    .cheer-message {
+        font-size: 1.6rem;
     }
 }

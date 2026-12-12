@@ -1,5 +1,5 @@
 // 缓存名称
-const CACHE_NAME = 'couple-notes-v6'; // 每次更新代码时增加版本号
+const CACHE_NAME = 'couple-notes-v7'; // 每次更新代码时增加版本号
 const urlsToCache = [
   '.',
   'index.html',

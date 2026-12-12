@@ -12,6 +12,7 @@ let goalsData = []; // 计划目标
 let checkinsData = []; // 打卡记录
 let currentGoal = null; // 当前查看的目标
 let pendingGoalForNote = null; // 打卡后快速发笔记时关联的目标
+let currentGoalTab = 'habit'; // 当前计划打卡模块：habit / wish / completed
 
 // 自定义确认对话框相关变量
 let confirmCallback = null;
@@ -1717,6 +1718,11 @@ function bindEventListeners() {
     if (goalForm) {
         goalForm.addEventListener('submit', saveGoalFromForm);
     }
+
+    // 类型切换时显示/隐藏截止时间
+    document.querySelectorAll('input[name="goal-type"]').forEach(radio => {
+        radio.addEventListener('change', updateDeadlineFieldVisibility);
+    });
 }
 
 // 切换区域
@@ -3152,6 +3158,43 @@ function getGoalById(goalId) {
     return goalsData.find(goal => goal.id === goalId && !goal.deleted);
 }
 
+// 目标类型：旧数据无 type 一律视为习惯打卡，保证不丢失、不被自动归档
+function getGoalType(goal) {
+    return goal && goal.type === 'wish' ? 'wish' : 'habit';
+}
+
+// 心愿是否"两人都已打卡"：按打卡记录中的 userId 去重，达到 2 个不同用户即完成
+function isWishCompleted(goal, checkins) {
+    if (getGoalType(goal) !== 'wish') return false;
+    const users = new Set(
+        (checkins || []).filter(c => c.goalId === goal.id && c.userId).map(c => c.userId)
+    );
+    return users.size >= 2;
+}
+
+// 按用户聚合某目标的打卡次数：返回 [{userId, nickname, count}]，按次数降序
+function getGoalCheckinStats(goalId, checkins) {
+    const map = new Map();
+    (checkins || []).filter(c => c.goalId === goalId).forEach(c => {
+        const key = c.userId || c.nickname || '未知';
+        if (!map.has(key)) {
+            map.set(key, { userId: c.userId || '', nickname: c.nickname || '未知用户', count: 0 });
+        }
+        map.get(key).count += 1;
+    });
+    return Array.from(map.values()).sort((a, b) => b.count - a.count);
+}
+
+// 切换习惯打卡 / 心愿清单 / 已完成心愿
+function switchGoalTab(tab) {
+    if (!['habit', 'wish', 'completed'].includes(tab)) return;
+    currentGoalTab = tab;
+    document.querySelectorAll('[data-goal-tab]').forEach(btn => {
+        btn.classList.toggle('active', btn.getAttribute('data-goal-tab') === tab);
+    });
+    renderGoals();
+}
+
 // 截止时间显示信息
 function getGoalDeadlineInfo(deadline) {
     if (!deadline) return { text: '无截止时间', remain: '', overdue: false };
@@ -3175,47 +3218,97 @@ function toLocalInputValue(iso) {
     return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-// 渲染目标列表
+// 渲染目标列表（按当前模块过滤）
 function renderGoals() {
     const container = document.getElementById('goals-container');
     if (!container) return;
 
-    const goals = getActiveGoals().sort((a, b) => {
+    const activeCheckins = getActiveCheckins();
+    let goals = getActiveGoals();
+
+    if (currentGoalTab === 'habit') {
+        goals = goals.filter(g => getGoalType(g) === 'habit');
+    } else if (currentGoalTab === 'wish') {
+        goals = goals.filter(g => getGoalType(g) === 'wish' && !isWishCompleted(g, activeCheckins));
+    } else if (currentGoalTab === 'completed') {
+        goals = goals.filter(g => getGoalType(g) === 'wish' && isWishCompleted(g, activeCheckins));
+    }
+
+    goals.sort((a, b) => {
         if (a.deadline && !b.deadline) return -1;
         if (!a.deadline && b.deadline) return 1;
         if (a.deadline && b.deadline) return new Date(a.deadline) - new Date(b.deadline);
         return new Date(b.createdAt) - new Date(a.createdAt);
     });
 
+    // 更新"已完成心愿"数量角标
+    const badge = document.getElementById('completed-count-badge');
+    if (badge) {
+        const completedCount = getActiveGoals().filter(g => isWishCompleted(g, activeCheckins)).length;
+        badge.textContent = completedCount;
+    }
+
     if (goals.length === 0) {
-        container.innerHTML = '<p style="text-align:center;color:#999;grid-column:1/-1;padding:2rem;">还没有目标，新建一个一起打卡吧！</p>';
+        const emptyText = currentGoalTab === 'habit'
+            ? '还没有习惯，新建一个每天一起坚持吧！'
+            : currentGoalTab === 'wish'
+                ? '还没有心愿，新建一个一起努力实现吧！'
+                : '还没有已完成的心愿，两人的心愿都打卡后会自动归档到这里 🎉';
+        container.innerHTML = `<p style="text-align:center;color:#999;grid-column:1/-1;padding:2rem;">${emptyText}</p>`;
         return;
     }
 
-    const activeCheckins = getActiveCheckins();
     container.innerHTML = goals.map(goal => {
+        const type = getGoalType(goal);
         const info = getGoalDeadlineInfo(goal.deadline);
         const count = activeCheckins.filter(item => item.goalId === goal.id).length;
+        const stats = getGoalCheckinStats(goal.id, activeCheckins);
         const preview = (goal.content || '').replace(/\s+/g, ' ').trim().substring(0, 80);
         const safeId = escapeHtml(goal.id);
+        const isCompleted = currentGoalTab === 'completed';
+        const typeTag = type === 'habit'
+            ? '<span class="goal-card-tag habit">🔁 习惯</span>'
+            : '<span class="goal-card-tag wish">💝 心愿</span>';
+
+        // 卡片上显示各账号打卡次数
+        const statsHtml = stats.length
+            ? `<div class="goal-checkin-stats">${stats.map(s =>
+                `<span class="goal-stat-chip ${s.count === 0 ? 'zero' : ''}">${escapeHtml(s.nickname)} ${s.count}次</span>`
+              ).join('')}</div>`
+            : '';
+
         return `
-            <div class="goal-card ${info.overdue ? 'overdue' : ''}">
-                <div class="goal-card-title">🎯 ${escapeHtml(goal.title)}</div>
+            <div class="goal-card ${info.overdue && !isCompleted ? 'overdue' : ''} ${isCompleted ? 'completed' : ''}">
+                ${typeTag}
+                <div class="goal-card-title">${type === 'habit' ? '🔁' : '💝'} ${escapeHtml(goal.title)}</div>
+                ${statsHtml}
                 <div class="goal-card-content">${escapeHtml(preview) || '暂无具体内容'}</div>
                 <div class="goal-card-meta">
-                    <span class="goal-status ${info.overdue ? 'overdue' : ''}">${info.overdue ? '已截止' : '进行中'}</span>
-                    <span class="goal-deadline ${info.overdue ? 'overdue' : ''}">${escapeHtml(info.text)}</span>
-                    <span>✅ ${count} 次打卡</span>
+                    ${isCompleted
+                        ? '<span class="goal-status">🎉 双方已完成</span>'
+                        : `<span class="goal-status ${info.overdue ? 'overdue' : ''}">${info.overdue ? '已截止' : '进行中'}</span>`
+                    }
+                    ${!isCompleted && type === 'wish' ? `<span class="goal-deadline ${info.overdue ? 'overdue' : ''}">${escapeHtml(info.text)}</span>` : ''}
+                    <span>✅ 共 ${count} 次打卡</span>
                 </div>
                 <div class="goal-actions">
                     <button class="btn-primary" onclick="openGoalDetail('${safeId}')" style="background:#17a2b8;">查看详情</button>
-                    <button class="btn-primary" onclick="doCheckIn('${safeId}', false)" style="background:#28a745;">打卡</button>
-                    <button class="btn-primary" onclick="openGoalModal('${safeId}')" style="background:#6c757d;">编辑</button>
+                    ${isCompleted ? '' : `<button class="btn-primary" onclick="doCheckIn('${safeId}', false)" style="background:#28a745;">打卡</button>`}
+                    ${isCompleted ? '' : `<button class="btn-primary" onclick="openGoalModal('${safeId}')" style="background:#6c757d;">编辑</button>`}
                     <button class="btn-primary" onclick="deleteGoalById('${safeId}')" style="background:#dc3545;">删除</button>
                 </div>
             </div>
         `;
     }).join('');
+}
+
+// 根据目标类型显示/隐藏截止时间字段
+function updateDeadlineFieldVisibility() {
+    const group = document.getElementById('goal-deadline-group');
+    if (!group) return;
+    const checked = document.querySelector('input[name="goal-type"]:checked');
+    const type = checked ? checked.value : 'habit';
+    group.style.display = type === 'wish' ? '' : 'none';
 }
 
 // 打开新建/编辑目标弹窗
@@ -3228,13 +3321,21 @@ function openGoalModal(goalId) {
     document.getElementById('goal-id').value = goalId || '';
     document.getElementById('goal-modal-title').textContent = goalId ? '编辑目标' : '新建目标';
 
+    let defaultType = currentGoalTab === 'wish' || currentGoalTab === 'completed' ? 'wish' : 'habit';
+
     if (goalId) {
         const goal = getGoalById(goalId);
         if (!goal) return;
+        defaultType = getGoalType(goal);
         document.getElementById('goal-title').value = goal.title || '';
         document.getElementById('goal-content').value = goal.content || '';
         document.getElementById('goal-deadline').value = goal.deadline ? toLocalInputValue(goal.deadline) : '';
     }
+
+    const typeRadio = document.querySelector(`input[name="goal-type"][value="${defaultType}"]`);
+    if (typeRadio) typeRadio.checked = true;
+    updateDeadlineFieldVisibility();
+
     modal.classList.add('show');
 }
 
@@ -3249,9 +3350,13 @@ function saveGoalFromForm(event) {
     }
 
     const content = document.getElementById('goal-content').value.trim();
+    const typeChecked = document.querySelector('input[name="goal-type"]:checked');
+    const type = typeChecked ? typeChecked.value : 'habit';
+
     const deadlineValue = document.getElementById('goal-deadline').value;
     let deadline = null;
-    if (deadlineValue) {
+    // 习惯打卡不需要截止时间
+    if (type === 'wish' && deadlineValue) {
         const parsed = new Date(deadlineValue);
         if (isNaN(parsed.getTime())) {
             alert('截止时间无效！');
@@ -3266,12 +3371,13 @@ function saveGoalFromForm(event) {
     if (goalId) {
         const goal = goalsData.find(item => item.id === goalId);
         if (!goal) return;
-        Object.assign(goal, { title, content, deadline, deleted: false, updatedAt: now });
+        Object.assign(goal, { title, content, type, deadline, deleted: false, updatedAt: now });
     } else {
         goalsData.push({
             id: generateId(),
             title,
             content,
+            type,
             deadline,
             createdBy: currentUser ? currentUser.id : '',
             createdByNickname: currentUser ? currentUser.nickname : '',
@@ -3329,23 +3435,43 @@ function renderGoalDetail() {
     if (!container || !currentGoal) return;
 
     const goal = currentGoal;
+    const type = getGoalType(goal);
     const info = getGoalDeadlineInfo(goal.deadline);
     const safeId = escapeHtml(goal.id);
-    const checkins = getActiveCheckins()
+    const allCheckins = getActiveCheckins();
+    const checkins = allCheckins
         .filter(item => item.goalId === goal.id)
         .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    const stats = getGoalCheckinStats(goal.id, allCheckins);
+    const typeLabel = type === 'habit' ? '🔁 习惯打卡' : '💝 心愿清单';
+    const completed = isWishCompleted(goal, allCheckins);
+
+    // 标题底部的"不同账号打卡次数统计"
+    const statsHtml = stats.length
+        ? `<div class="goal-checkin-stats">${stats.map(s =>
+            `<span class="goal-stat-chip ${s.count === 0 ? 'zero' : ''}">${escapeHtml(s.nickname)} · ${s.count} 次</span>`
+          ).join('')}</div>`
+        : '<div class="goal-checkin-stats"><span class="goal-stat-chip zero">还没有打卡记录</span></div>';
 
     container.innerHTML = `
-        <h3>🎯 ${escapeHtml(goal.title)}</h3>
+        <h3>${type === 'habit' ? '🔁' : '💝'} ${escapeHtml(goal.title)}</h3>
+        <div class="goal-checkin-stats" style="margin-top:0.2rem;">
+            <span class="goal-card-tag ${type}">${typeLabel}</span>
+        </div>
+        ${statsHtml}
+        ${completed ? '<div class="goal-completed-banner">🎉 两人都已完成这个心愿，已归档到「已完成心愿」</div>' : ''}
         <div class="goal-card-meta">
-            <span class="goal-status ${info.overdue ? 'overdue' : ''}">${info.overdue ? '已截止' : '进行中'}</span>
-            <span class="goal-deadline ${info.overdue ? 'overdue' : ''}">${escapeHtml(info.text)}${info.remain ? ' · ' + escapeHtml(info.remain) : ''}</span>
+            ${completed
+                ? '<span class="goal-status">🎉 双方已完成</span>'
+                : `<span class="goal-status ${info.overdue ? 'overdue' : ''}">${info.overdue ? '已截止' : '进行中'}</span>`
+            }
+            ${!completed && type === 'wish' ? `<span class="goal-deadline ${info.overdue ? 'overdue' : ''}">${escapeHtml(info.text)}${info.remain ? ' · ' + escapeHtml(info.remain) : ''}</span>` : ''}
             <span>由 ${escapeHtml(goal.createdByNickname || '未知')} 创建</span>
         </div>
         <div class="goal-detail-content-text">${escapeHtml(goal.content) || '暂无具体内容'}</div>
         <div class="goal-detail-actions">
-            <button class="btn-primary" onclick="doCheckIn('${safeId}', false)" style="background:#28a745;">✅ 打卡</button>
-            <button class="btn-primary" onclick="doCheckIn('${safeId}', true)" style="background:#ff6b6b;">📝 打卡并写笔记</button>
+            ${completed ? '' : `<button class="btn-primary" onclick="doCheckIn('${safeId}', false)" style="background:#28a745;">✅ 打卡</button>`}
+            ${completed ? '' : `<button class="btn-primary" onclick="doCheckIn('${safeId}', true)" style="background:#ff6b6b;">📝 打卡并写笔记</button>`}
         </div>
         <div class="checkin-list">
             <h4>✅ 打卡记录 (${checkins.length})</h4>
@@ -3360,6 +3486,36 @@ function renderGoalDetail() {
             `).join('') : '<p style="color:#999;">还没有打卡记录，来第一次打卡吧！</p>'}
         </div>
     `;
+}
+
+// 鼓励特效：礼炮彩纸 + 居中文字
+function showCheerEffect(message) {
+    const overlay = document.createElement('div');
+    overlay.className = 'cheer-overlay';
+
+    const msg = document.createElement('div');
+    msg.className = 'cheer-message';
+    msg.textContent = message || '🎉 你真棒！';
+    overlay.appendChild(msg);
+
+    const colors = ['#ff6b6b', '#ffd93d', '#6bcB77', '#4d96ff', '#ff9ff3', '#feca57', '#48dbfb'];
+    for (let i = 0; i < 80; i++) {
+        const piece = document.createElement('span');
+        piece.className = 'confetti-piece';
+        piece.style.left = (Math.random() * 100) + '%';
+        piece.style.background = colors[Math.floor(Math.random() * colors.length)];
+        piece.style.animationDuration = (2.2 + Math.random() * 1.8) + 's';
+        piece.style.animationDelay = (Math.random() * 0.5) + 's';
+        piece.style.width = (8 + Math.random() * 8) + 'px';
+        piece.style.height = (12 + Math.random() * 10) + 'px';
+        piece.style.borderRadius = Math.random() > 0.5 ? '50%' : '2px';
+        overlay.appendChild(piece);
+    }
+
+    document.body.appendChild(overlay);
+    setTimeout(() => {
+        if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+    }, 4200);
 }
 
 // 打卡；withNote 时打开预填标题的笔记编辑器
@@ -3380,9 +3536,20 @@ function doCheckIn(goalId, withNote) {
     });
     localStorage.setItem('checkins', JSON.stringify(checkinsData));
 
+    // 判断是否达成"两人都打卡"（心愿归档条件）
+    const justCompleted = isWishCompleted(goal, getActiveCheckins());
+    const type = getGoalType(goal);
+
     renderGoals();
     if (currentGoal && currentGoal.id === goal.id) renderGoalDetail();
     syncCheckins();
+
+    // 习惯打卡每次都鼓励；心愿打卡在双方完成时庆祝并提示归档
+    if (type === 'habit') {
+        showCheerEffect('🎉 你真棒！');
+    } else if (justCompleted) {
+        showCheerEffect('🎉 心愿达成！');
+    }
 
     if (withNote) {
         pendingGoalForNote = { id: goal.id, title: goal.title };
@@ -3394,8 +3561,10 @@ function doCheckIn(goalId, withNote) {
             titleInput.value = `打卡：${goal.title}`;
             noteModal.classList.add('show');
         }
-    } else {
-        alert('打卡成功！');
+    } else if (type === 'wish' && justCompleted) {
+        setTimeout(() => alert('两人都完成啦！这个心愿已归档到「已完成心愿」🎉'), 600);
+    } else if (type === 'wish') {
+        alert('打卡成功！等对方也打卡，这个心愿就完成啦～');
     }
 }
 

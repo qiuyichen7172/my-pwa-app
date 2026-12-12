@@ -233,6 +233,13 @@
                 <button id="add-goal-btn" class="btn-primary">+ 新建目标</button>
             </div>
 
+            <!-- 三个模块切换标签 -->
+            <div class="goal-tabs" id="goal-tabs">
+                <button type="button" class="goal-tab active" data-goal-tab="habit" onclick="switchGoalTab('habit')">🔁 习惯打卡</button>
+                <button type="button" class="goal-tab" data-goal-tab="wish" onclick="switchGoalTab('wish')">💝 心愿清单</button>
+                <button type="button" class="goal-tab" data-goal-tab="completed" onclick="switchGoalTab('completed')">✅ 已完成心愿 <span id="completed-count-badge" class="goal-tab-badge">0</span></button>
+            </div>
+
             <div id="goals-container" class="goals-container"></div>
 
             <!-- 新建/编辑目标模态框 -->
@@ -243,15 +250,28 @@
                     <form id="goal-form">
                         <input type="hidden" id="goal-id">
                         <div class="form-group">
-                            <label for="goal-title">目标标题：</label>
+                            <label>目标类型：</label>
+                            <div class="goal-type-picker">
+                                <label class="goal-type-option">
+                                    <input type="radio" name="goal-type" value="habit" checked>
+                                    <span>🔁 习惯打卡<small>每日小习惯 · 可反复打卡 · 不会自动消失</small></span>
+                                </label>
+                                <label class="goal-type-option">
+                                    <input type="radio" name="goal-type" value="wish">
+                                    <span>💝 心愿清单<small>一次性心愿 · 两人都打卡后自动归档</small></span>
+                                </label>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label for="goal-title">标题：</label>
                             <input type="text" id="goal-title" name="title" required maxlength="60" placeholder="例如：每天一起读书 30 分钟">
                         </div>
                         <div class="form-group">
                             <label for="goal-content">具体内容：</label>
                             <textarea id="goal-content" name="content" rows="4" placeholder="写下这个目标的详细内容..."></textarea>
                         </div>
-                        <div class="form-group">
-                            <label for="goal-deadline">截止时间（可留空）：</label>
+                        <div class="form-group" id="goal-deadline-group">
+                            <label for="goal-deadline">截止时间（心愿清单可留空）：</label>
                             <input type="datetime-local" id="goal-deadline" name="deadline">
                         </div>
                         <button type="submit" class="btn-primary">保存目标</button>
