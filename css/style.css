@@ -1312,6 +1312,42 @@ main {
     to { transform: rotate(360deg); }
 }
 
+/* 同步状态悬浮提示（Toast）——避开手机浏览器地址栏与安全区，居中显示更醒目 */
+.sync-status-bar {
+    position: fixed;
+    top: calc(env(safe-area-inset-top, 0px) + 16px);
+    left: 50%;
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: calc(100vw - 32px);
+    min-width: 200px;
+    background: #28a745;
+    color: #fff;
+    padding: 12px 20px;
+    border-radius: 999px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+    text-align: center;
+    font-size: 0.95rem;
+    font-weight: 600;
+    line-height: 1.4;
+    z-index: 10000;
+    animation: sync-toast-in 0.25s ease-out;
+}
+
+.sync-status-bar #sync-status-icon {
+    font-size: 1.05rem;
+    margin-right: 4px;
+}
+
+.sync-status-bar #sync-status-text {
+    vertical-align: middle;
+}
+
+@keyframes sync-toast-in {
+    from { opacity: 0; transform: translate(-50%, -12px); }
+    to { opacity: 1; transform: translate(-50%, 0); }
+}
+
 /* 计划打卡样式 */
 .goals-container {
     display: grid;

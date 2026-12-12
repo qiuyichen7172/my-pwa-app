@@ -12,7 +12,7 @@ const DATA_FILE = path.join(__dirname, 'sync-data.json');
 
 // 中间件
 app.use(cors());
-app.use(express.json({ limit: '10mb' })); // 增加请求体大小限制
+app.use(express.json({ limit: '100mb' })); // 请求体上限（高清图 base64 体积大，10mb 容易超限）
 
 // 静态文件服务 - 提供HTML、CSS、JS等静态资源
 app.use(express.static(path.join(__dirname), {

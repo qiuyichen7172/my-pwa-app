@@ -44,12 +44,27 @@ const SYNC_INTERVAL = 60000; // 1分钟同步检查间隔
 
 // 同步相关配置
 const SYNC_CONFIG = {
-    pingTimeout: 5000, // 5秒超时
+    pingTimeout: 15000, // 读取/探测超时 15秒（隧道波动时 5 秒太短）
+    uploadTimeout: 120000, // 上传超时基准 120 秒
+    uploadTimeoutPerMB: 8000, // 每 MB 数据额外增加 8 秒
+    maxUploadTimeout: 600000, // 上传超时上限 10 分钟
     maxQueueSize: 1000, // 最大队列大小
     retryDelay: 30000, // 30秒重试间隔
     syncInterval: 60000, // 1分钟同步检查间隔
     debounceDelay: 2000 // 2秒防抖延迟
 };
+
+// 根据请求体大小动态计算上传超时
+function getUploadTimeout(payload) {
+    try {
+        const bytes = payload ? JSON.stringify(payload).length : 0;
+        const mb = bytes / (1024 * 1024);
+        const timeout = SYNC_CONFIG.uploadTimeout + Math.ceil(mb) * SYNC_CONFIG.uploadTimeoutPerMB;
+        return Math.min(timeout, SYNC_CONFIG.maxUploadTimeout);
+    } catch (e) {
+        return SYNC_CONFIG.uploadTimeout;
+    }
+}
 
 // 图片压缩配置
 const IMAGE_CONFIG = {
@@ -367,16 +382,17 @@ class SyncManager {
             // 创建合并后的笔记列表（保留服务器已有笔记，添加本地新笔记）
             const mergedNotes = [...serverNotes, ...notesToUpload];
             
-            // 上传合并后的笔记列表
+            // 上传合并后的笔记列表（大体积媒体需要更长的超时）
+            const uploadPayload = JSON.stringify(mergedNotes);
             const uploadController = new AbortController();
-            const uploadTimeoutId = setTimeout(() => uploadController.abort(), SYNC_CONFIG.pingTimeout);
+            const uploadTimeoutId = setTimeout(() => uploadController.abort(), getUploadTimeout(mergedNotes));
             
             const uploadResponse = await fetch(`${this.serverUrl}/notes.json`, {
                 method: 'PUT',
                 headers: {
                     'Content-Type': 'application/json'
                 },
-                body: JSON.stringify(mergedNotes),
+                body: uploadPayload,
                 signal: uploadController.signal
             });
             
@@ -659,21 +675,21 @@ async function uploadToServer() {
         if (statusBar) {
             statusBar.style.display = 'block';
             statusBar.style.background = '#28a745';
-            statusBar.innerHTML = '<span id="sync-status-text">正在上传到服务器...</span><span id="sync-status-icon">⬆️</span>';
+            statusBar.innerHTML = '<span id="sync-status-icon">⬆️</span><span id="sync-status-text">正在上传到服务器...</span>';
         }
         
         const success = await syncManager.syncToServer();
         
         if (success) {
             if (statusBar) {
-                statusBar.innerHTML = '<span id="sync-status-text">上传成功！</span><span id="sync-status-icon">✅</span>';
+                statusBar.innerHTML = '<span id="sync-status-icon">✅</span><span id="sync-status-text">上传成功！</span>';
                 setTimeout(() => statusBar.style.display = 'none', 2000);
             }
             updateSyncStats();
         } else {
             if (statusBar) {
                 statusBar.style.background = '#dc3545';
-                statusBar.innerHTML = '<span id="sync-status-text">上传失败！</span><span id="sync-status-icon">❌</span>';
+                statusBar.innerHTML = '<span id="sync-status-icon">❌</span><span id="sync-status-text">上传失败！</span>';
                 setTimeout(() => statusBar.style.display = 'none', 3000);
             }
         }
@@ -682,7 +698,7 @@ async function uploadToServer() {
         const statusBar = document.getElementById('sync-status-bar');
         if (statusBar) {
             statusBar.style.background = '#dc3545';
-            statusBar.innerHTML = '<span id="sync-status-text">上传失败！</span><span id="sync-status-icon">❌</span>';
+            statusBar.innerHTML = '<span id="sync-status-icon">❌</span><span id="sync-status-text">上传失败！</span>';
             setTimeout(() => statusBar.style.display = 'none', 3000);
         }
     }
@@ -699,21 +715,21 @@ async function downloadFromServer() {
         if (statusBar) {
             statusBar.style.display = 'block';
             statusBar.style.background = '#17a2b8';
-            statusBar.innerHTML = '<span id="sync-status-text">正在从服务器下载...</span><span id="sync-status-icon">⬇️</span>';
+            statusBar.innerHTML = '<span id="sync-status-icon">⬇️</span><span id="sync-status-text">正在从服务器下载...</span>';
         }
         
         const success = await syncManager.pullFromServer();
         
         if (success) {
             if (statusBar) {
-                statusBar.innerHTML = '<span id="sync-status-text">下载成功！</span><span id="sync-status-icon">✅</span>';
+                statusBar.innerHTML = '<span id="sync-status-icon">✅</span><span id="sync-status-text">下载成功！</span>';
                 setTimeout(() => statusBar.style.display = 'none', 2000);
             }
             updateSyncStats();
         } else {
             if (statusBar) {
                 statusBar.style.background = '#dc3545';
-                statusBar.innerHTML = '<span id="sync-status-text">下载失败！</span><span id="sync-status-icon">❌</span>';
+                statusBar.innerHTML = '<span id="sync-status-icon">❌</span><span id="sync-status-text">下载失败！</span>';
                 setTimeout(() => statusBar.style.display = 'none', 3000);
             }
         }
@@ -722,7 +738,7 @@ async function downloadFromServer() {
         const statusBar = document.getElementById('sync-status-bar');
         if (statusBar) {
             statusBar.style.background = '#dc3545';
-            statusBar.innerHTML = '<span id="sync-status-text">下载失败！</span><span id="sync-status-icon">❌</span>';
+            statusBar.innerHTML = '<span id="sync-status-icon">❌</span><span id="sync-status-text">下载失败！</span>';
             setTimeout(() => statusBar.style.display = 'none', 3000);
         }
     }
@@ -739,7 +755,7 @@ async function syncBothWays() {
         if (statusBar) {
             statusBar.style.display = 'block';
             statusBar.style.background = '#6c757d';
-            statusBar.innerHTML = '<span id="sync-status-text">正在双向同步...</span><span id="sync-status-icon">🔄</span>';
+            statusBar.innerHTML = '<span id="sync-status-icon">🔄</span><span id="sync-status-text">正在双向同步...</span>';
         }
         
         // 1. 先同步 deletedNotes（删除记录）
@@ -791,13 +807,22 @@ async function syncBothWays() {
         if (notesToUpload.length > 0) {
             // 创建合并后的笔记列表（保留服务器已有笔记，添加本地新笔记）
             const mergedNotesForServer = [...filteredServerNotes, ...notesToUpload];
-            const uploadResponse = await fetch(`${syncManager.getServerUrl()}/notes.json`, {
-                method: 'PUT',
-                headers: {
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify(mergedNotesForServer)
-            });
+            const uploadPayloadForServer = JSON.stringify(mergedNotesForServer);
+            const uploadCtrl = new AbortController();
+            const uploadTimer = setTimeout(() => uploadCtrl.abort(), getUploadTimeout(mergedNotesForServer));
+            let uploadResponse;
+            try {
+                uploadResponse = await fetch(`${syncManager.getServerUrl()}/notes.json`, {
+                    method: 'PUT',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: uploadPayloadForServer,
+                    signal: uploadCtrl.signal
+                });
+            } finally {
+                clearTimeout(uploadTimer);
+            }
             
             if (!uploadResponse.ok) {
                 throw new Error(`上传笔记失败: ${uploadResponse.statusText}`);
@@ -833,14 +858,14 @@ async function syncBothWays() {
 
         if (success) {
             if (statusBar) {
-                statusBar.innerHTML = '<span id="sync-status-text">双向同步成功！</span><span id="sync-status-icon">✅</span>';
+                statusBar.innerHTML = '<span id="sync-status-icon">✅</span><span id="sync-status-text">双向同步成功！</span>';
                 setTimeout(() => statusBar.style.display = 'none', 2000);
             }
             updateSyncStats();
         } else {
             if (statusBar) {
                 statusBar.style.background = '#dc3545';
-                statusBar.innerHTML = '<span id="sync-status-text">双向同步失败！</span><span id="sync-status-icon">❌</span>';
+                statusBar.innerHTML = '<span id="sync-status-icon">❌</span><span id="sync-status-text">双向同步失败！</span>';
                 setTimeout(() => statusBar.style.display = 'none', 3000);
             }
         }
@@ -849,7 +874,7 @@ async function syncBothWays() {
         const statusBar = document.getElementById('sync-status-bar');
         if (statusBar) {
             statusBar.style.background = '#dc3545';
-            statusBar.innerHTML = '<span id="sync-status-text">双向同步失败！</span><span id="sync-status-icon">❌</span>';
+            statusBar.innerHTML = '<span id="sync-status-icon">❌</span><span id="sync-status-text">双向同步失败！</span>';
             setTimeout(() => statusBar.style.display = 'none', 3000);
         }
     }
@@ -872,7 +897,7 @@ async function viewServerNotes() {
         if (statusBar) {
             statusBar.style.display = 'block';
             statusBar.style.background = '#17a2b8';
-            statusBar.innerHTML = '<span id="sync-status-text">正在获取服务器笔记...</span><span id="sync-status-icon">📋</span>';
+            statusBar.innerHTML = '<span id="sync-status-icon">📋</span><span id="sync-status-text">正在获取服务器笔记...</span>';
         }
         
         const response = await fetch(`${syncManager.getServerUrl()}/notes.json`);
@@ -930,9 +955,9 @@ function displayServerNotes(container, notes, statusBar, isExample = false) {
     
     if (statusBar) {
         if (isExample) {
-            statusBar.innerHTML = '<span id="sync-status-text">服务器不可用，显示示例数据</span><span id="sync-status-icon">📋</span>';
+            statusBar.innerHTML = '<span id="sync-status-icon">📋</span><span id="sync-status-text">服务器不可用，显示示例数据</span>';
         } else {
-            statusBar.innerHTML = `<span id="sync-status-text">获取服务器笔记成功！共 ${notes.length} 条</span><span id="sync-status-icon">✅</span>`;
+            statusBar.innerHTML = `<span id="sync-status-icon">✅</span><span id="sync-status-text">获取服务器笔记成功！共 ${notes.length} 条</span>`;
         }
         setTimeout(() => statusBar.style.display = 'none', 2000);
     }
@@ -964,7 +989,7 @@ async function fetchServerNote(noteId) {
     if (statusBar) {
         statusBar.style.display = 'block';
         statusBar.style.background = '#17a2b8';
-        statusBar.innerHTML = '<span id="sync-status-text">正在获取笔记详情...</span><span id="sync-status-icon">📋</span>';
+        statusBar.innerHTML = '<span id="sync-status-icon">📋</span><span id="sync-status-text">正在获取笔记详情...</span>';
     }
     
     try {
@@ -987,7 +1012,7 @@ async function fetchServerNote(noteId) {
         
         if (statusBar) {
             statusBar.style.background = '#dc3545';
-            statusBar.innerHTML = '<span id="sync-status-text">获取笔记失败！</span><span id="sync-status-icon">❌</span>';
+            statusBar.innerHTML = '<span id="sync-status-icon">❌</span><span id="sync-status-text">获取笔记失败！</span>';
             setTimeout(() => statusBar.style.display = 'none', 3000);
         }
     }
@@ -1106,7 +1131,7 @@ async function deleteServerNote(noteId) {
         if (statusBar) {
             statusBar.style.display = 'block';
             statusBar.style.background = '#dc3545';
-            statusBar.innerHTML = '<span id="sync-status-text">正在删除服务器笔记...</span><span id="sync-status-icon">🗑️</span>';
+            statusBar.innerHTML = '<span id="sync-status-icon">🗑️</span><span id="sync-status-text">正在删除服务器笔记...</span>';
         }
         
         const response = await fetch(`${syncManager.getServerUrl()}/notes/${noteId}`, {
@@ -1121,7 +1146,7 @@ async function deleteServerNote(noteId) {
         console.log('[deleteServerNote] 删除成功:', result);
         
         if (statusBar) {
-            statusBar.innerHTML = '<span id="sync-status-text">删除服务器笔记成功！</span><span id="sync-status-icon">✅</span>';
+            statusBar.innerHTML = '<span id="sync-status-icon">✅</span><span id="sync-status-text">删除服务器笔记成功！</span>';
             setTimeout(() => statusBar.style.display = 'none', 2000);
         }
         
@@ -1133,7 +1158,7 @@ async function deleteServerNote(noteId) {
         
         if (statusBar) {
             statusBar.style.background = '#dc3545';
-            statusBar.innerHTML = '<span id="sync-status-text">删除服务器笔记失败！</span><span id="sync-status-icon">❌</span>';
+            statusBar.innerHTML = '<span id="sync-status-icon">❌</span><span id="sync-status-text">删除服务器笔记失败！</span>';
             setTimeout(() => statusBar.style.display = 'none', 3000);
         }
     }
@@ -1389,7 +1414,7 @@ async function clearCache() {
     if (statusBar) {
         statusBar.style.display = 'block';
         statusBar.style.background = '#28a745';
-        statusBar.innerHTML = '<span id="sync-status-text">正在清除缓存...</span><span id="sync-status-icon">🔄</span>';
+        statusBar.innerHTML = '<span id="sync-status-icon">🔄</span><span id="sync-status-text">正在清除缓存...</span>';
     }
     
     try {
@@ -1427,7 +1452,7 @@ async function clearCache() {
         console.error('[clearCache] 清除缓存失败:', error);
         if (statusBar) {
             statusBar.style.background = '#dc3545';
-            statusBar.innerHTML = '<span id="sync-status-text">清除缓存失败！</span><span id="sync-status-icon">❌</span>';
+            statusBar.innerHTML = '<span id="sync-status-icon">❌</span><span id="sync-status-text">清除缓存失败！</span>';
             setTimeout(() => statusBar.style.display = 'none', 3000);
         }
     }
@@ -1850,7 +1875,7 @@ async function handleInsertMedia(file, type) {
         if (statusBar) {
             statusBar.style.display = 'block';
             statusBar.style.background = '#17a2b8';
-            statusBar.innerHTML = '<span id="sync-status-text">正在处理图片...</span><span id="sync-status-icon">🖼️</span>';
+            statusBar.innerHTML = '<span id="sync-status-icon">🖼️</span><span id="sync-status-text">正在处理图片...</span>';
         }
         
         try {
@@ -1877,7 +1902,7 @@ async function handleInsertMedia(file, type) {
             // 显示成功状态
             if (statusBar) {
                 statusBar.style.background = '#28a745';
-                statusBar.innerHTML = '<span id="sync-status-text">图片插入成功！</span><span id="sync-status-icon">✅</span>';
+                statusBar.innerHTML = '<span id="sync-status-icon">✅</span><span id="sync-status-text">图片插入成功！</span>';
                 setTimeout(() => {
                     statusBar.style.display = 'none';
                 }, 2000);
@@ -1890,7 +1915,7 @@ async function handleInsertMedia(file, type) {
             // 显示失败状态
             if (statusBar) {
                 statusBar.style.background = '#dc3545';
-                statusBar.innerHTML = '<span id="sync-status-text">图片处理失败，请重试</span><span id="sync-status-icon">❌</span>';
+                statusBar.innerHTML = '<span id="sync-status-icon">❌</span><span id="sync-status-text">图片处理失败，请重试</span>';
                 setTimeout(() => {
                     statusBar.style.display = 'none';
                 }, 3000);
@@ -2371,7 +2396,7 @@ window.deleteNote = async function deleteNote(noteId) {
         if (statusBar) {
             statusBar.style.display = 'block';
             statusBar.style.background = '#dc3545';
-            statusBar.innerHTML = '<span id="sync-status-text">正在删除笔记...</span><span id="sync-status-icon">🗑️</span>';
+            statusBar.innerHTML = '<span id="sync-status-icon">🗑️</span><span id="sync-status-text">正在删除笔记...</span>';
         }
         
         // 保存要删除的笔记数据，以便在服务器删除失败时可以恢复
@@ -2450,7 +2475,7 @@ window.deleteNote = async function deleteNote(noteId) {
                 
                 console.log('[deleteNote] 已恢复笔记');
                 if (statusBar) {
-                    statusBar.innerHTML = '<span id="sync-status-text">笔记已恢复！</span><span id="sync-status-icon">⚠️</span>';
+                    statusBar.innerHTML = '<span id="sync-status-icon">⚠️</span><span id="sync-status-text">笔记已恢复！</span>';
                     setTimeout(() => statusBar.style.display = 'none', 3000);
                 }
                 return;
@@ -2463,7 +2488,7 @@ window.deleteNote = async function deleteNote(noteId) {
                 ? '笔记已成功删除！' 
                 : '本地已删除，服务器删除失败';
             const statusIcon = serverDeleteSuccess ? '✅' : '⚠️';
-            statusBar.innerHTML = `<span id="sync-status-text">${statusMessage}</span><span id="sync-status-icon">${statusIcon}</span>`;
+            statusBar.innerHTML = `<span id="sync-status-icon">${statusIcon}</span><span id="sync-status-text">${statusMessage}</span>`;
             setTimeout(() => statusBar.style.display = 'none', 3000);
         }
     } else {
