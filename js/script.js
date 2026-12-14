@@ -55,6 +55,165 @@ const SYNC_CONFIG = {
     debounceDelay: 2000 // 2秒防抖延迟
 };
 
+// ============================================================
+// 离线补传引擎：服务器（个人电脑）可能关机，手机先本地保存，
+// 等服务器恢复在线后自动把积压的数据补传上去。
+// 设计原则：不改旧的合并算法，只增加"探测服务器 + 触发既有同步"。
+// ============================================================
+
+// 待同步状态（持久化到 localStorage，刷新/重开页面都不丢）
+let autoSync = {
+    timer: null,            // 定时探测句柄
+    probing: false,         // 是否正在探测/补传，避免并发
+    lastServerOnline: null, // 上次探测到服务器在线的时间
+    lastResult: null,       // 最近一次补传结果，供 UI 显示
+    badgeTimer: null,       // 徽标刷新防抖
+    lastAttempt: 0          // 上次检查时间戳（用于节流，避免频繁切换重复同步）
+};
+
+// 拦截本地业务数据的写入：只要笔记/目标/打卡/删除/相册发生变化，就标记为"待同步"。
+// 这样无论用户从哪个功能入口改数据，都能被可靠捕获，不需要逐个函数加标记。
+// 注意：同步成功后对同一批数据的写入也会触发标记，但 clearPendingChanges 在同步最后
+// 执行，会把标记清掉，所以不会造成"永远待同步"。
+(function installPendingTracker() {
+    try {
+        const nativeSetItem = localStorage.setItem.bind(localStorage);
+        const DATA_KEYS = ['notes', 'goals', 'checkins', 'deletedNotes', 'albums'];
+        localStorage.setItem = function (key, value) {
+            nativeSetItem(key, value);
+            if (DATA_KEYS.indexOf(key) !== -1) {
+                try { nativeSetItem('pendingSync', '1'); } catch (e) {}
+                if (typeof updatePendingBadge === 'function') {
+                    clearTimeout(autoSync.badgeTimer);
+                    autoSync.badgeTimer = setTimeout(updatePendingBadge, 300);
+                }
+            }
+        };
+        console.log('[AutoSync] 待同步追踪器已安装');
+    } catch (e) {
+        console.error('[AutoSync] 追踪器安装失败:', e);
+    }
+})();
+
+// 读取待同步标记
+function hasPendingChanges() {
+    return localStorage.getItem('pendingSync') === '1';
+}
+
+// 标记"本地有未同步的变更"——在所有本地写数据的地方调用
+function markPendingChanges() {
+    try {
+        localStorage.setItem('pendingSync', '1');
+        updatePendingBadge();
+        console.log('[markPendingChanges] 已标记待同步');
+    } catch (e) {
+        console.error('[markPendingChanges] 标记失败:', e);
+    }
+}
+
+// 清除待同步标记（仅在完整同步成功后调用）
+function clearPendingChanges() {
+    try {
+        localStorage.setItem('pendingSync', '0');
+        updatePendingBadge();
+        console.log('[clearPendingChanges] 待同步已清除');
+    } catch (e) {
+        console.error('[clearPendingChanges] 清除失败:', e);
+    }
+}
+
+// 轻量探测服务器是否在线（用 /ping，短超时，静默，不弹提示）
+async function probeServer() {
+    if (!syncManager) return false;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    try {
+        const response = await fetch(`${syncManager.getServerUrl()}/ping`, {
+            method: 'GET',
+            cache: 'no-store',
+            signal: controller.signal
+        });
+        clearTimeout(timeoutId);
+        return response.ok;
+    } catch (error) {
+        clearTimeout(timeoutId);
+        return false;
+    }
+}
+
+// 自动同步一轮：探测服务器 → 在线且有积压 → 执行既有 syncBothWays 补传
+// 参数 silent=true 时不打扰用户（定时任务用），手动触发时才提示
+async function autoSyncTick(silent) {
+    if (autoSync.probing) {
+        console.log('[autoSyncTick] 上一轮仍在进行，跳过');
+        return false;
+    }
+    if (!syncManager || !navigator.onLine) {
+        console.log('[autoSyncTick] 无网络或无同步管理器，跳过');
+        return false;
+    }
+
+    autoSync.lastAttempt = Date.now();
+    autoSync.probing = true;
+    try {
+        const online = await probeServer();
+        if (!online) {
+            // 服务器（电脑）尚未开机/隧道未通：静默等待下一轮
+            autoSync.lastResult = 'server-offline';
+            console.log('[autoSyncTick] 服务器离线，保留待同步标记，等待下次探测');
+            if (!silent) showAutoStatus('已保存到本地，服务器开机后自动上传', '📴', '#6c757d', 3200);
+            return false;
+        }
+
+        // 服务器已在线
+        autoSync.lastServerOnline = new Date().toISOString();
+        const pending = hasPendingChanges();
+        console.log('[autoSyncTick] 服务器在线，待同步标记:', pending);
+
+        // 走既有的双向同步（它内部已含笔记差集上传 + 删除墓碑 + 目标/打卡同步）
+        const result = await syncBothWays(true);
+        if (result) {
+            clearPendingChanges();
+            autoSync.lastResult = 'synced';
+            if (!silent) showAutoStatus('服务器已上线，积压内容已自动同步', '✅', '#28a745', 3500);
+            return true;
+        } else {
+            autoSync.lastResult = 'failed';
+            if (!silent) showAutoStatus('服务器在线但同步失败，稍后重试', '⚠️', '#ffc107', 3000);
+            return false;
+        }
+    } finally {
+        autoSync.probing = false;
+    }
+}
+
+// 自动同步专用的轻量状态提示（复用悬浮条，避免旧的横条样式问题）
+function showAutoStatus(text, icon, color, duration) {
+    const statusBar = document.getElementById('sync-status-bar');
+    if (!statusBar) return;
+    statusBar.style.display = 'block';
+    statusBar.style.background = color;
+    statusBar.innerHTML = `<span id="sync-status-icon">${icon}</span><span id="sync-status-text">${text}</span>`;
+    setTimeout(() => {
+        // 只在内容未被后续提示覆盖时才隐藏
+        const textEl = document.getElementById('sync-status-text');
+        if (textEl && textEl.textContent === text) statusBar.style.display = 'none';
+    }, duration || 2500);
+}
+
+// 启动定时探测（文档里承诺的"每分钟检查"，现在真正落地）
+function startAutoSyncScheduler() {
+    if (autoSync.timer) clearInterval(autoSync.timer);
+    autoSync.timer = setInterval(() => {
+        // 只有存在待同步内容时才主动探测，避免无意义请求
+        if (hasPendingChanges()) {
+            console.log('[AutoSync] 定时检查：有积压，探测服务器…');
+            autoSyncTick(true);
+        }
+    }, SYNC_CONFIG.syncInterval);
+    console.log('[AutoSync] 定时探测已启动，间隔:', SYNC_CONFIG.syncInterval, 'ms');
+}
+
 // 根据请求体大小动态计算上传超时
 function getUploadTimeout(payload) {
     try {
@@ -96,7 +255,8 @@ function debouncedSync(note) {
     syncDebounceTimer = setTimeout(() => {
         if (syncManager && note) {
             syncManager.addToQueue(note);
-            syncManager.syncToServer();
+            // 走补传引擎：服务器在线则立即完整同步；关机则提示已本地保存并等待上线
+            checkAndAutoSync();
         }
     }, SYNC_CONFIG.debounceDelay);
 }
@@ -746,14 +906,15 @@ async function downloadFromServer() {
 }
 
 // 双向同步（智能合并）
-async function syncBothWays() {
-    if (!syncManager) return;
+// silent=true：静默模式，提示交给调用方（自动补传引擎）；返回值 true/false 表示成败
+async function syncBothWays(silent) {
+    if (!syncManager) return false;
     
     console.log('[syncBothWays] 开始双向同步');
     
     try {
         const statusBar = document.getElementById('sync-status-bar');
-        if (statusBar) {
+        if (!silent && statusBar) {
             statusBar.style.display = 'block';
             statusBar.style.background = '#6c757d';
             statusBar.innerHTML = '<span id="sync-status-icon">🔄</span><span id="sync-status-text">正在双向同步...</span>';
@@ -858,26 +1019,30 @@ async function syncBothWays() {
         }
 
         if (success) {
-            if (statusBar) {
+            if (!silent && statusBar) {
                 statusBar.innerHTML = '<span id="sync-status-icon">✅</span><span id="sync-status-text">双向同步成功！</span>';
                 setTimeout(() => statusBar.style.display = 'none', 2000);
             }
             updateSyncStats();
+            clearPendingChanges(); // 完整同步成功，清除待同步标记
+            return true;
         } else {
-            if (statusBar) {
+            if (!silent && statusBar) {
                 statusBar.style.background = '#dc3545';
                 statusBar.innerHTML = '<span id="sync-status-icon">❌</span><span id="sync-status-text">双向同步失败！</span>';
                 setTimeout(() => statusBar.style.display = 'none', 3000);
             }
+            return false;
         }
     } catch (error) {
         console.error('[syncBothWays] 双向同步失败:', error);
-        const statusBar = document.getElementById('sync-status-bar');
-        if (statusBar) {
-            statusBar.style.background = '#dc3545';
-            statusBar.innerHTML = '<span id="sync-status-icon">❌</span><span id="sync-status-text">双向同步失败！</span>';
-            setTimeout(() => statusBar.style.display = 'none', 3000);
+        const statusBar2 = document.getElementById('sync-status-bar');
+        if (!silent && statusBar2) {
+            statusBar2.style.background = '#dc3545';
+            statusBar2.innerHTML = '<span id="sync-status-icon">❌</span><span id="sync-status-text">双向同步失败！</span>';
+            setTimeout(() => statusBar2.style.display = 'none', 3000);
         }
+        return false;
     }
 }
 
@@ -1201,6 +1366,28 @@ function generateServerNotesOfflineExample() {
     return exampleNotes;
 }
 
+// 更新"待同步"徽标（设置页显示积压状态）
+function updatePendingBadge() {
+    const badge = document.getElementById('pending-badge');
+    if (!badge) return;
+    if (hasPendingChanges()) {
+        badge.innerHTML = '⏳ 有内容等待同步（服务器上线后自动上传）';
+        badge.style.color = '#856404';
+        badge.style.background = '#fff3cd';
+        badge.style.display = 'inline-block';
+    } else {
+        badge.innerHTML = '✅ 已全部同步';
+        badge.style.color = '#155724';
+        badge.style.background = '#d4edda';
+        badge.style.display = 'inline-block';
+    }
+}
+
+// 手动触发一次补传检查（供按钮/事件调用）
+async function checkAndAutoSync() {
+    return autoSyncTick(false);
+}
+
 // 更新同步统计信息
 async function updateSyncStats() {
     // 更新本地笔记数量
@@ -1369,10 +1556,14 @@ document.addEventListener('DOMContentLoaded', function() {
     
     // 初始化设置页面显示
     initSettingsDisplay();
-    
-    // 更新同步统计信息
+
+    // 更新同步统计信息与待同步徽标
     updateSyncStats();
-    
+    updatePendingBadge();
+
+    // 启动"服务器上线后自动补传"的定时探测
+    startAutoSyncScheduler();
+
     // 初始双向同步（只执行一次，把本地未上传数据上传到服务器，把服务器未下载数据下载到本地）
     setTimeout(async () => {
         if (syncManager && navigator.onLine) {
@@ -1382,10 +1573,21 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     }, 3000); // 延迟3秒执行，避免阻塞页面加载
 
-    // 网络恢复时同步计划目标与打卡记录
+    // 网络恢复时：立即检查服务器并补传（含笔记/目标/打卡）
     window.addEventListener('online', () => {
+        checkAndAutoSync();
         syncGoals();
         syncCheckins();
+    });
+
+    // 用户切回 App（页面重新可见）时，静默检查一次：既能补传本机积压，也能拉取对方新内容。
+    // 加 15 秒节流，避免频繁切换造成重复同步。
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' &&
+            Date.now() - autoSync.lastAttempt > 15000) {
+            console.log('[AutoSync] 页面重新可见，静默检查服务器');
+            autoSyncTick(true);
+        }
     });
     
     // 添加筛选按钮事件监听器

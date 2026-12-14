@@ -95,6 +95,9 @@
                 </div>
                 <div style="margin-top: 0.5rem; padding: 0.5rem; background: #e9ecef; border-radius: 4px; font-size: 0.8rem; color: #666;">
                     <p id="sync-stats" style="margin: 0;">本地笔记: <span id="local-count">0</span> | 服务器笔记: <span id="server-count">0</span></p>
+                    <p style="margin: 0.4rem 0 0;"><span id="pending-badge" class="pending-badge" style="display:none;padding:0.15rem 0.6rem;border-radius:12px;font-size:0.8rem;">✅ 已全部同步</span></p>
+                    <p style="margin: 0.5rem 0 0; color:#888; line-height:1.5;">💡 电脑关机时也可以正常记笔记，内容会存在本机；电脑开机并联网后，App 会自动把积压内容同步上去。</p>
+                    <button class="btn-primary" onclick="checkAndAutoSync()" style="background:#ff9800;margin-top:0.5rem;">⚡ 立即检查服务器并同步</button>
                 </div>
             </div>
             
