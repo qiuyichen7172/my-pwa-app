@@ -1129,6 +1129,217 @@ function displayServerNotes(container, notes, statusBar, isExample = false) {
     }
 }
 
+// ===== 服务器数据查看：目标 / 打卡（只读快照，复用本地同款统计与完成判定） =====
+let serverGoalsSnapshot = [];    // 最近一次从服务器读取的目标
+let serverCheckinsSnapshot = []; // 最近一次从服务器读取的打卡
+
+// 切换服务器数据视图（笔记 / 目标 / 打卡）
+function switchServerView(type) {
+    const map = {
+        notes: 'server-notes-container',
+        goals: 'server-goals-container',
+        checkins: 'server-checkins-container'
+    };
+    Object.keys(map).forEach(key => {
+        const el = document.getElementById(map[key]);
+        if (el) el.style.display = key === type ? '' : 'none';
+    });
+    if (type === 'notes') viewServerNotes();
+    else if (type === 'goals') viewServerGoals();
+    else if (type === 'checkins') viewServerCheckins();
+}
+
+// 服务器不可用时的统一提示
+function showServerOffline(container, message) {
+    if (container) {
+        container.innerHTML = `<p style="color:#dc3545;text-align:center;padding:1rem;line-height:1.6;">${escapeHtml(message || '服务器暂不可用，请确认电脑已开机并启动同步服务')}</p>`;
+    }
+    const statusBar = document.getElementById('sync-status-bar');
+    if (statusBar) {
+        statusBar.style.display = 'block';
+        statusBar.style.background = '#dc3545';
+        statusBar.innerHTML = '<span id="sync-status-icon">❌</span><span id="sync-status-text">服务器不可用，请确认电脑已开机并启动同步服务</span>';
+        setTimeout(() => statusBar.style.display = 'none', 3500);
+    }
+}
+
+// 查看服务器目标
+async function viewServerGoals() {
+    if (!syncManager) return;
+    const container = document.getElementById('server-goals-container');
+    const statusBar = document.getElementById('sync-status-bar');
+    if (container) container.innerHTML = '<p style="color:#6f42c1;text-align:center;">正在加载服务器目标...</p>';
+    try {
+        const [goalsRes, checkinsRes] = await Promise.all([
+            fetch(`${syncManager.getServerUrl()}/goals.json`),
+            fetch(`${syncManager.getServerUrl()}/checkins.json`)
+        ]);
+        if (!goalsRes.ok || !checkinsRes.ok) throw new Error(`HTTP ${goalsRes.status}/${checkinsRes.status}`);
+        const goals = await goalsRes.json();
+        const checkins = await checkinsRes.json();
+        serverGoalsSnapshot = Array.isArray(goals) ? goals : [];
+        serverCheckinsSnapshot = Array.isArray(checkins) ? checkins : [];
+        displayServerGoals(container, serverGoalsSnapshot, serverCheckinsSnapshot);
+        if (statusBar) {
+            statusBar.style.display = 'block';
+            statusBar.style.background = '#28a745';
+            statusBar.innerHTML = `<span id="sync-status-icon">✅</span><span id="sync-status-text">获取服务器目标成功！共 ${serverGoalsSnapshot.filter(g => !g.deleted).length} 个</span>`;
+            setTimeout(() => statusBar.style.display = 'none', 2000);
+        }
+    } catch (error) {
+        console.error('[viewServerGoals] 获取服务器目标失败:', error);
+        showServerOffline(container);
+    }
+}
+
+// 显示服务器目标列表
+function displayServerGoals(container, goals, checkins) {
+    if (!container) return;
+    const activeGoals = (goals || []).filter(g => !g.deleted);
+    const activeCheckins = (checkins || []).filter(c => !c.deleted);
+    if (activeGoals.length === 0) {
+        container.innerHTML = '<p style="color:#999;text-align:center;">服务器上还没有目标</p>';
+        return;
+    }
+    container.innerHTML = activeGoals.map(goal => {
+        const type = getGoalType(goal);
+        const stats = getGoalCheckinStats(goal.id, activeCheckins);
+        const completed = isWishCompleted(goal, activeCheckins);
+        const info = getGoalDeadlineInfo(goal.deadline);
+        const safeId = escapeHtml(goal.id);
+        const typeTag = type === 'habit'
+            ? '<span class="goal-card-tag habit">🔁 习惯</span>'
+            : '<span class="goal-card-tag wish">💝 心愿</span>';
+        const statsHtml = stats.length
+            ? `<div class="goal-checkin-stats">${stats.map(s => `<span class="goal-stat-chip ${s.count === 0 ? 'zero' : ''}">${escapeHtml(s.nickname)} ${s.count}次</span>`).join('')}</div>`
+            : '';
+        const preview = (goal.content || '').replace(/\s+/g, ' ').trim().substring(0, 60);
+        return `
+            <div class="server-note-item" style="margin-bottom:0.5rem;padding:0.6rem;background:#fff;border:1px solid #e0e0e0;border-radius:4px;cursor:pointer;" onclick="viewServerGoalDetail('${safeId}')">
+                <div style="display:flex;gap:0.4rem;align-items:center;margin-bottom:0.3rem;">
+                    ${typeTag}
+                    ${completed ? '<span class="goal-status">🎉 双方已完成</span>' : `<span class="goal-status ${info.overdue ? 'overdue' : ''}">${info.overdue ? '已截止' : '进行中'}</span>`}
+                </div>
+                <div style="font-weight:bold;margin-bottom:0.25rem;">${type === 'habit' ? '🔁' : '💝'} ${escapeHtml(goal.title)}</div>
+                ${statsHtml}
+                <div style="font-size:0.8rem;color:#999;margin-top:0.25rem;">${escapeHtml(preview) || '暂无具体内容'} · 由 ${escapeHtml(goal.createdByNickname || '未知')} 创建</div>
+            </div>
+        `;
+    }).join('');
+}
+
+// 服务器目标只读详情
+function viewServerGoalDetail(goalId) {
+    const goal = serverGoalsSnapshot.find(g => g.id === goalId && !g.deleted);
+    if (!goal) return;
+    const container = document.getElementById('server-goal-detail-content');
+    if (!container) return;
+    const type = getGoalType(goal);
+    const info = getGoalDeadlineInfo(goal.deadline);
+    const activeCheckins = serverCheckinsSnapshot.filter(c => !c.deleted);
+    const checkins = activeCheckins.filter(c => c.goalId === goal.id).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    const stats = getGoalCheckinStats(goal.id, activeCheckins);
+    const completed = isWishCompleted(goal, activeCheckins);
+    const typeLabel = type === 'habit' ? '🔁 习惯打卡' : '💝 心愿清单';
+    const statsHtml = stats.length
+        ? stats.map(s => `<span class="goal-stat-chip ${s.count === 0 ? 'zero' : ''}">${escapeHtml(s.nickname)} · ${s.count} 次</span>`).join('')
+        : '<span class="goal-stat-chip zero">暂无打卡</span>';
+    container.innerHTML = `
+        <h3>${type === 'habit' ? '🔁' : '💝'} ${escapeHtml(goal.title)}</h3>
+        <div class="goal-checkin-stats" style="margin-top:0.2rem;">
+            <span class="goal-card-tag ${type}">${typeLabel}</span>
+        </div>
+        <div class="goal-checkin-stats">${statsHtml}</div>
+        ${completed ? '<div class="goal-completed-banner">🎉 两人都已完成这个心愿</div>' : ''}
+        <div class="goal-card-meta">
+            ${completed ? '<span class="goal-status">🎉 双方已完成</span>' : `<span class="goal-status ${info.overdue ? 'overdue' : ''}">${info.overdue ? '已截止' : '进行中'}</span>`}
+            ${type === 'wish' ? `<span class="goal-deadline ${info.overdue ? 'overdue' : ''}">${escapeHtml(info.text)}${info.remain ? ' · ' + escapeHtml(info.remain) : ''}</span>` : ''}
+            <span>由 ${escapeHtml(goal.createdByNickname || '未知')} 创建</span>
+        </div>
+        <div class="goal-detail-content-text">${escapeHtml(goal.content) || '暂无具体内容'}</div>
+        <div class="checkin-list">
+            <h4>✅ 打卡记录 (${checkins.length})</h4>
+            ${checkins.length ? checkins.map(item => `
+                <div class="checkin-item">
+                    <div class="checkin-header">
+                        <span class="checkin-author">${escapeHtml(item.nickname || '未知用户')}</span>
+                        <span class="checkin-time">${formatDate(item.createdAt)}</span>
+                    </div>
+                    ${item.noteId ? `<div class="checkin-note" onclick="viewNoteDetail('${escapeHtml(item.noteId)}')">📝 查看相关笔记：${escapeHtml(item.noteTitle || '笔记')}</div>` : ''}
+                </div>
+            `).join('') : '<p style="color:#999;">服务器上暂无打卡记录</p>'}
+        </div>
+        <p style="color:#aaa;font-size:0.8rem;margin-top:0.8rem;">（服务器数据为只读快照，如需打卡请到「🎯 计划打卡」页面操作）</p>
+    `;
+    const modal = document.getElementById('server-goal-detail-modal');
+    if (modal) modal.classList.add('show');
+}
+
+// 查看服务器打卡
+async function viewServerCheckins() {
+    if (!syncManager) return;
+    const container = document.getElementById('server-checkins-container');
+    const statusBar = document.getElementById('sync-status-bar');
+    if (container) container.innerHTML = '<p style="color:#fd7e14;text-align:center;">正在加载服务器打卡记录...</p>';
+    try {
+        const [checkinsRes, goalsRes] = await Promise.all([
+            fetch(`${syncManager.getServerUrl()}/checkins.json`),
+            fetch(`${syncManager.getServerUrl()}/goals.json`)
+        ]);
+        if (!checkinsRes.ok || !goalsRes.ok) throw new Error(`HTTP ${checkinsRes.status}/${goalsRes.status}`);
+        const checkins = await checkinsRes.json();
+        const goals = await goalsRes.json();
+        serverCheckinsSnapshot = Array.isArray(checkins) ? checkins : [];
+        serverGoalsSnapshot = Array.isArray(goals) ? goals : [];
+        displayServerCheckins(container, serverCheckinsSnapshot, serverGoalsSnapshot);
+        if (statusBar) {
+            statusBar.style.display = 'block';
+            statusBar.style.background = '#28a745';
+            statusBar.innerHTML = `<span id="sync-status-icon">✅</span><span id="sync-status-text">获取服务器打卡成功！共 ${serverCheckinsSnapshot.filter(c => !c.deleted).length} 条</span>`;
+            setTimeout(() => statusBar.style.display = 'none', 2000);
+        }
+    } catch (error) {
+        console.error('[viewServerCheckins] 获取服务器打卡失败:', error);
+        showServerOffline(container);
+    }
+}
+
+// 显示服务器打卡列表
+function displayServerCheckins(container, checkins, goals) {
+    if (!container) return;
+    const active = (checkins || []).filter(c => !c.deleted).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    if (active.length === 0) {
+        container.innerHTML = '<p style="color:#999;text-align:center;">服务器上还没有打卡记录</p>';
+        return;
+    }
+    const goalMap = {};
+    (goals || []).filter(g => !g.deleted).forEach(g => { goalMap[g.id] = g; });
+    const byUser = {};
+    active.forEach(c => {
+        const key = c.nickname || c.userId || '未知用户';
+        byUser[key] = (byUser[key] || 0) + 1;
+    });
+    const summaryHtml = Object.keys(byUser).map(name =>
+        `<span class="goal-stat-chip">${escapeHtml(name)} ${byUser[name]}次</span>`
+    ).join('');
+    container.innerHTML = `
+        <div class="goal-checkin-stats" style="margin-bottom:0.6rem;">${summaryHtml}</div>
+        ${active.map(item => {
+            const goal = goalMap[item.goalId];
+            const gTitle = goal ? goal.title : '（目标已删除）';
+            const gType = goal ? getGoalType(goal) : 'habit';
+            return `<div class="server-note-item" style="margin-bottom:0.4rem;padding:0.5rem;background:#fff;border:1px solid #e0e0e0;border-radius:4px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                    <span style="font-weight:bold;font-size:0.9rem;">${escapeHtml(item.nickname || '未知用户')}</span>
+                    <span style="font-size:0.75rem;color:#999;">${formatDate(item.createdAt)}</span>
+                </div>
+                <div style="font-size:0.8rem;color:#555;margin-top:0.2rem;cursor:pointer;" ${goal ? `onclick="viewServerGoalDetail('${escapeHtml(item.goalId)}')"` : ''}>${gType === 'habit' ? '🔁' : '💝'} ${escapeHtml(gTitle)}</div>
+                ${item.noteId ? `<div class="checkin-note" style="font-size:0.8rem;color:#17a2b8;margin-top:0.2rem;" onclick="viewNoteDetail('${escapeHtml(item.noteId)}')">📝 查看相关笔记</div>` : ''}
+            </div>`;
+        }).join('')}
+    `;
+}
+
 // 查看笔记详情
 function viewNoteDetail(noteId) {
     console.log('[viewNoteDetail] 查看笔记详情:', noteId);

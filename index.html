@@ -104,15 +104,35 @@
             <!-- 服务器数据管理 -->
             <div style="padding: 1rem; background: #f8f9fa; border-radius: 8px; font-size: 0.9rem;">
                 <h4 style="margin-bottom: 0.5rem; color: #555;">🗄️ 服务器数据管理</h4>
-                <p style="color: #666; margin-bottom: 1rem;">查看和管理服务器上的所有笔记</p>
+                <p style="color: #666; margin-bottom: 1rem;">查看服务器上的笔记、目标与打卡数据</p>
                 
                 <div style="margin-bottom: 1rem; display: flex; gap: 0.5rem; flex-wrap: wrap;">
-                    <button class="btn-primary" onclick="viewServerNotes()" style="background: #17a2b8;">📋 查看服务器笔记</button>
+                    <button class="btn-primary" onclick="switchServerView('notes')" style="background: #17a2b8;">📋 服务器笔记</button>
+                    <button class="btn-primary" onclick="switchServerView('goals')" style="background: #6f42c1;">🎯 服务器目标</button>
+                    <button class="btn-primary" onclick="switchServerView('checkins')" style="background: #fd7e14;">✅ 服务器打卡</button>
                 </div>
                 
                 <!-- 服务器笔记列表 -->
                 <div id="server-notes-container" style="max-height: 300px; overflow-y: auto; border: 1px solid #e0e0e0; border-radius: 4px; padding: 0.5rem;">
-                    <p style="color: #999; text-align: center;">点击"查看服务器笔记"获取服务器上的笔记列表</p>
+                    <p style="color: #999; text-align: center;">点击"服务器笔记"获取服务器上的笔记列表</p>
+                </div>
+
+                <!-- 服务器目标列表 -->
+                <div id="server-goals-container" style="display:none;max-height: 300px; overflow-y: auto; border: 1px solid #e0e0e0; border-radius: 4px; padding: 0.5rem;">
+                    <p style="color: #999; text-align: center;">点击"服务器目标"获取服务器上的目标列表</p>
+                </div>
+
+                <!-- 服务器打卡列表 -->
+                <div id="server-checkins-container" style="display:none;max-height: 300px; overflow-y: auto; border: 1px solid #e0e0e0; border-radius: 4px; padding: 0.5rem;">
+                    <p style="color: #999; text-align: center;">点击"服务器打卡"获取服务器上的打卡记录</p>
+                </div>
+            </div>
+
+            <!-- 服务器目标只读详情弹窗 -->
+            <div id="server-goal-detail-modal" class="modal">
+                <div class="modal-content goal-detail">
+                    <span class="close">&times;</span>
+                    <div id="server-goal-detail-content"></div>
                 </div>
             </div>
         </div>
